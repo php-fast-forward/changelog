@@ -72,6 +72,23 @@ final class DependabotInputFactoryTest extends TestCase
         self::assertTrue($value->includeActions);
     }
 
+    /** Preserves the package and scope while using the canonical npm ecosystem for matching. */
+    #[Test]
+    public function normalizesTheNpmAndYarnMetadataOutput(): void
+    {
+        $value = $this->factory()->create(
+            492,
+            'debf2691773d65b5a8f990519df472b2658a5f83',
+            ['@types/react'],
+            'direct:development',
+            'npm_and_yarn',
+        );
+
+        self::assertSame('npm', $value->ecosystem);
+        self::assertSame(['@types/react'], $value->packageNames);
+        self::assertSame('direct:development', $value->dependencyType);
+    }
+
     /** Normalization must not weaken identity, scope, path or supported-token validation. */
     #[Test]
     #[TestWith([0, 'sha', [], 'unknown', 'Composer', []])]
@@ -88,7 +105,7 @@ final class DependabotInputFactoryTest extends TestCase
     #[TestWith([7, 'valid', ['a/b'], 'indirect', 'github_actions ', []])]
     #[TestWith([7, 'valid', ['a/b'], 'indirect', 'github__actions', []])]
     #[TestWith([7, 'valid', ['a/b'], 'indirect', 'github_actions-extra', []])]
-    #[TestWith([7, 'valid', ['a/b'], 'indirect', 'npm_and_yarn', []])]
+    #[TestWith([7, 'valid', ['a/b'], 'indirect', 'npm_and_yarn-extra', []])]
     #[TestWith([7, 'valid', ['bad`body'], 'indirect', 'composer', []])]
     #[TestWith([7, 'valid', ['../body'], 'indirect', 'composer', []])]
     #[TestWith([7, 'valid', [3], 'indirect', 'composer', []])]
