@@ -77,7 +77,7 @@ jobs:
           test -f "$RUNNER_TEMP/phar-update/changelog" && test ! -L "$RUNNER_TEMP/phar-update/changelog"
           install -m 755 "$RUNNER_TEMP/phar-update/changelog" dist/changelog
       - if: steps.artifact.outcome == 'success'
-        uses: stefanzweifel/git-auto-commit-action@v7.2.1
+        uses: stefanzweifel/git-auto-commit-action@v7.3.1
         with:
           branch: ${{ steps.pull-request.outputs.branch }}
           file_pattern: dist/changelog
