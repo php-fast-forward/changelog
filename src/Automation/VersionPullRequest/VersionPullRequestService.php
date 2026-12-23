@@ -829,7 +829,8 @@ final readonly class VersionPullRequestService implements VersionPullRequestServ
     }
 
     /**
-     * Uses a non-forced descendant ref update; after a lost response only an exact GET confirmation counts.
+     * Uses a non-forced descendant ref update and confirms its exact head with at most two reads.
+     * A read of the previous tip is retried once. Any unexpected tip fails immediately.
      *
      * @param  string                      $repository Explicit GitHub owner/name used to construct repository-scoped API endpoints.
      * @param  string                      $branch     Validated branch name used for the exact remote reference or release line.
@@ -862,14 +863,16 @@ final readonly class VersionPullRequestService implements VersionPullRequestServ
                 );
             }
         } catch (Throwable) {
-            $this->require(
-                $this->ref($repository, $branch) === $head,
-                'Ref update outcome was not confirmed; existing remote history was preserved.',
-            );
-
-            return;
+            // Confirm a possibly applied write without repeating the mutation.
         }
-        $this->require($this->ref($repository, $branch) === $head, 'GitHub did not confirm the intended managed head.');
+        $observed = $this->ref($repository, $branch);
+        if ($observed === $old) {
+            $observed = $this->ref($repository, $branch);
+        }
+        $this->require(
+            $observed === $head,
+            'GitHub did not confirm managed_head. Expected ' . $head . ', observed ' . ($observed ?? 'missing') . '.',
+        );
     }
 
     /**
