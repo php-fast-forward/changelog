@@ -44,15 +44,72 @@ use RuntimeException;
 #[UsesClass(PendingPublicationException::class)]
 #[UsesClass(ReleasePlan::class)]
 #[UsesClass(ReleaseReceipt::class)]
+#[UsesClass(\FastForward\Changelog\Release\GeneratedFileEvidence::class)]
 final class VersionPullRequestServiceTest extends TestCase
 {
     use PolicyFixtureTrait;
 
+    /** Prepared bytes are uploaded in the same owned tree only after immutable source preflight. */
+    public function testGeneratedPayloadJoinsOneNativeTransaction(): void
+    {
+        $result = $this->synchronizeFixture(
+            ['generated' => ['dist/tool' => hash('sha256', 'binary')], 'generated_native' => true],
+        );
+        self::assertSame('created', $result->status);
+        self::assertContains(
+            ['path' => 'dist/tool', 'mode' => '100755', 'type' => 'blob', 'sha' => str_repeat('9', 40)],
+            $this->writes('trees')[0][2]['tree'],
+        );
+        self::assertCount(1, $this->writes('commits'));
+    }
+
+    /** History-only source changes can reuse an identical existing executable without uploading its bytes again. */
+    public function testUnchangedGeneratedBlobIsReused(): void
+    {
+        $result = $this->synchronizeFixture(
+            ['generated' => ['dist/tool' => hash(
+                'sha256',
+                'binary',
+            )], 'generated_native' => true, 'generated_reuse' => true],
+        );
+        self::assertSame('created', $result->status);
+        self::assertContains(
+            ['path' => 'dist/tool', 'mode' => '100755', 'type' => 'blob', 'sha' => hash('sha1', "blob 6\0binary")],
+            $this->writes('trees')[0][2]['tree'],
+        );
+        self::assertStringContainsString('Generated files: `dist/tool`.', $this->writes('pulls')[0][2]['body']);
+    }
+    /** Maintenance keeps the selected base payload and never uploads or writes a generated replacement. */
+    public function testMaintenanceLeavesGeneratedFilesUnchanged(): void
+    {
+        $result = $this->synchronizeFixture(
+            ['maintenance' => true, 'generated' => ['dist/tool' => hash('sha256', 'base bytes')]],
+        );
+        self::assertSame('created', $result->status);
+        self::assertSame(
+            [['path' => 'CHANGELOG.md', 'mode' => '100644', 'type' => 'blob', 'content' => 'new']],
+            $this->writes('trees')[0][2]['tree'],
+        );
+    }
+    /** Missing capability, changed bytes and concurrent base advancement never create a commit or move a ref. */
+    #[TestWith([[]])]
+    #[TestWith([['generated_native' => true, 'generated_bytes' => 'tampered']])]
+    #[TestWith([['generated_native' => true, 'base_race' => true]])]
+    public function testGeneratedPayloadCannotBypassProof(array $settings): void
+    {
+        $result = $this->synchronizeFixture(['generated' => ['dist/tool' => hash('sha256', 'binary')], ...$settings]);
+        self::assertContains($result->status, ['refused', 'conflict']);
+        self::assertSame([], $this->writes('commits'));
+        self::assertSame([], $this->writes('refs'));
+    }
     private array $calls = [];
     private array $policyCalls = [];
     private array $plannerCalls = [];
     private array $pullRequestSnapshots = [];
     private array $referencePolicies = [];
+
+    /** @var list<list<string>> Generated-file policies independently presented to ownership verification. */
+    private array $generatedPolicies = [];
 
     /** Pending publication explains the recovery boundary; unrelated planner failures remain redacted before writes. */
     #[TestWith([true])]
@@ -89,14 +146,87 @@ final class VersionPullRequestServiceTest extends TestCase
         self::assertSame('updated', $result->status);
         self::assertSame([$enabled, !$enabled, $enabled], $this->referencePolicies);
         self::assertStringContainsString(
-            'Changelog-Options: ' . new ReleaseOptions(
+            'Changelog-Options: ' . (new ReleaseOptions(
                 '/consumer',
                 repository: 'owner/project',
                 resolvePullRequests: $enabled,
-            )->evidenceHash(),
+            ))->evidenceHash(),
             $this->writes('commits')[0][2]['message'],
         );
         self::assertSame(['sha' => str_repeat('c', 40), 'force' => false], $this->writes('refs/heads')[0][2]);
+    }
+
+    /** Adding generated outputs migrates only an otherwise identical verified history-only transaction. */
+    public function testGeneratedPolicyMigrationPreservesHistoryAndProvesReplacement(): void
+    {
+        $result = $this->synchronizeFixture([
+            'existing' => true, 'generated' => ['dist/tool' => hash('sha256', 'binary')],
+            'generated_native' => true, 'legacy_generated_policy' => true,
+        ]);
+
+        self::assertSame('updated', $result->status);
+        self::assertSame([['dist/tool'], ['dist/tool'], [], ['dist/tool']], $this->generatedPolicies);
+        self::assertSame(['sha' => str_repeat('c', 40), 'force' => false], $this->writes('refs/heads')[0][2]);
+        self::assertStringContainsString(
+            'Changelog-Options: ' . (new ReleaseOptions('/consumer', repository: 'owner/project', generatedFiles: [
+                'dist/tool',
+            ]))->evidenceHash(),
+            $this->writes('commits')[0][2]['message'],
+        );
+    }
+
+    /** Auto-history migration requires independent ownership and a replacement under the current tags policy. */
+    #[TestWith(['valid', 'updated'])]
+    #[TestWith(['unowned', 'refused'])]
+    #[TestWith(['unsigned_new_commit', 'conflict'])]
+    #[TestWith(['github_source', 'refused'])]
+    #[TestWith(['no_generated', 'refused'])]
+    #[TestWith(['reference_policy', 'refused'])]
+    public function testHistoryOnlyAutoToTagsMigration(string $case, string $expected): void
+    {
+        $settings = [
+            'existing' => true, 'source' => 'github_source' === $case ? 'github' : 'tags',
+            'resolve_references' => true, 'legacy_auto_history' => true,
+            'generated' => ['dist/tool' => hash('sha256', 'binary')], 'generated_native' => true,
+        ];
+        if ('reference_policy' === $case) {
+            $settings['resolve_references'] = false;
+        } elseif ('no_generated' === $case) {
+            unset($settings['generated'], $settings['generated_native']);
+        } elseif ('valid' !== $case) {
+            $settings[$case] = true;
+        }
+        $result = $this->synchronizeFixture($settings);
+        self::assertSame($expected, $result->status);
+        if ('updated' !== $expected) {
+            self::assertSame([], $this->writes('refs/heads'));
+
+            return;
+        }
+        self::assertSame(['sha' => str_repeat('c', 40), 'force' => false], $this->writes('refs/heads')[0][2]);
+        self::assertStringContainsString(
+            'Changelog-Options: ' . (new ReleaseOptions(
+                '/consumer', repository: 'owner/project', source: 'tags', resolvePullRequests: true,
+                generatedFiles: ['dist/tool'],
+            ))->evidenceHash(),
+            $this->writes('commits')[0][2]['message'],
+        );
+    }
+
+    /** Legacy evidence does not bypass ownership or authenticate the replacement under old settings. */
+    #[TestWith(['unowned'])]
+    #[TestWith(['unsigned_new_commit'])]
+    #[TestWith(['legacy_reference_policy'])]
+    public function testGeneratedPolicyMigrationFailsClosed(string $failure): void
+    {
+        $result = $this->synchronizeFixture([
+            'existing' => true, 'generated' => ['dist/tool' => hash('sha256', 'binary')],
+            'generated_native' => true, 'legacy_generated_policy' => true,
+            'resolve_references' => false, $failure => true,
+        ]);
+
+        self::assertSame('unsigned_new_commit' === $failure ? 'conflict' : 'refused', $result->status);
+        self::assertSame([], $this->writes('refs/heads'));
     }
 
     /** Switching either direction cannot adopt an unowned branch. */
@@ -629,6 +759,48 @@ final class VersionPullRequestServiceTest extends TestCase
         self::assertCount(1, $this->writes('pulls'));
     }
 
+    /** A stale read of the previous tip is reconciled once without another reference mutation. */
+    #[Test]
+    #[TestWith([false, false])]
+    #[TestWith([true, false])]
+    #[TestWith([false, true])]
+    #[TestWith([true, true])]
+    public function confirmsTheNewHeadAfterOneReadOfThePreviousTip(bool $existing, bool $lostResponse): void
+    {
+        $old = $existing ? str_repeat('a', 40) : null;
+        $result = $this->synchronizeFixture([
+            ...($existing ? ['existing' => true] : []),
+            ...($lostResponse ? ['ref_lost_confirmed' => true] : []),
+            'ref_confirmation_heads' => [$old, str_repeat('c', 40)],
+        ]);
+
+        self::assertSame($existing ? 'updated' : 'created', $result->status);
+        self::assertCount(1, $this->writes('refs'));
+        self::assertCount(1, $this->writes('pulls'));
+    }
+
+    /** An unknown writer stops confirmation immediately and repeated old reads have a fixed limit. */
+    #[Test]
+    #[TestWith([['aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'], 2])]
+    #[TestWith([['ffffffffffffffffffffffffffffffffffffffff', 'cccccccccccccccccccccccccccccccccccccccc'], 1])]
+    public function refusesUnconfirmedHeadWithoutRepeatingTheReferenceWrite(array $heads, int $reads): void
+    {
+        $result = $this->synchronizeFixture(['existing' => true, 'ref_confirmation_heads' => $heads]);
+
+        self::assertSame('conflict', $result->status);
+        self::assertStringContainsString('managed_head', implode(' ', $result->diagnostics));
+        self::assertStringNotContainsString('super-secret', implode(' ', $result->diagnostics));
+        self::assertCount(1, $this->writes('refs'));
+        self::assertSame([], $this->writes('pulls'));
+        self::assertSame(3 + $reads, count(array_filter(
+            $this->calls,
+            static fn(array $call): bool => 'GET' === $call[0] && str_ends_with(
+                $call[1],
+                '/git/ref/heads/changelog%2Fversion',
+            ),
+        )));
+    }
+
     private function writes(string $suffix = ''): array
     {
         return array_values(
@@ -647,7 +819,9 @@ final class VersionPullRequestServiceTest extends TestCase
         $options = new ReleaseOptions(
             '/consumer',
             repository: isset($settings['missing_repo']) ? null : 'owner/project',
+            source: $settings['source'] ?? 'auto',
             resolvePullRequests: $settings['resolve_references'] ?? false,
+            generatedFiles: array_keys($settings['generated'] ?? []),
         );
         $base = str_repeat('b', 40);
         $head = isset($settings['base_existing']) ? $base : (isset($settings['existing']) || isset($settings['orphan']) ? str_repeat(
@@ -666,7 +840,7 @@ final class VersionPullRequestServiceTest extends TestCase
         ) : $base, $settings['current_version'] ?? '1.0.0', $next, null === $next ? null : 'patch', (isset($settings['pending']) && ! isset($settings['pending_consumed'])) || isset($settings['none']) || isset($settings['maintenance']) ? [] : ['/consumer/.changelog/feature.md' => hash(
             'sha256',
             'fragment',
-        )], [], '/consumer/CHANGELOG.md', $original, isset($settings['none']) ? 'old' : 'new', 'notes', '/consumer/.changelog/release-plan.json', $originalReceipt, 'receipt', isset($settings['pending']) || isset($settings['prepared_resume']));
+        )], [], '/consumer/CHANGELOG.md', $original, isset($settings['none']) ? 'old' : 'new', 'notes', '/consumer/.changelog/release-plan.json', $originalReceipt, 'receipt', isset($settings['pending']) || isset($settings['prepared_resume']), generatedFiles: $settings['generated'] ?? []);
         $data = ['id' => isset($settings['wrong_receipt_id']) ? 'wrong' : $plan->id, 'base_sha' => $base, 'consumed' => isset($settings['scope_mismatch']) || [] === $plan->consumed ? [] : ['.changelog/feature.md' => hash(
             'sha256',
             'fragment',
@@ -692,8 +866,20 @@ final class VersionPullRequestServiceTest extends TestCase
                 $pr['head']['sha'] = str_repeat('f', 40);
             }
         }
-        $baseReads = $headReads = $localReads = 0;
-        $github = $this->createStub(GitHubClientInterface::class);
+        $baseReads = $headReads = $localReads = $refConfirmations = 0;
+        $refWritten = false;
+        $github = isset($settings['generated_reuse']) ? $this->createMockForIntersectionOfInterfaces(
+            [GitHubClientInterface::class, \FastForward\Changelog\GitHub\GitHubBlobTransportInterface::class],
+        ) : (isset($settings['generated_native']) ? $this->createStubForIntersectionOfInterfaces(
+            [GitHubClientInterface::class, \FastForward\Changelog\GitHub\GitHubBlobTransportInterface::class],
+        ) : $this->createStub(
+            GitHubClientInterface::class,
+        ));
+        if (isset($settings['generated_reuse'])) {
+            $github->expects(self::never())->method('createBlob');
+        } elseif (isset($settings['generated_native'])) {
+            $github->method('createBlob')->willReturn(str_repeat('9', 40));
+        }
         $github->method('paginate')->willReturnCallback(static function (string $path) use (&$pr, $settings): array {
             return null === $pr ? [] : (isset($settings['duplicate_pr']) ? [$pr, $pr] : [$pr]);
         });
@@ -702,6 +888,8 @@ final class VersionPullRequestServiceTest extends TestCase
             &$pr,
             &$baseReads,
             &$headReads,
+            &$refWritten,
+            &$refConfirmations,
             $base,
             $settings,
             $input,
@@ -733,6 +921,9 @@ final class VersionPullRequestServiceTest extends TestCase
             if (str_ends_with($path, '/git/ref/heads/changelog%2Fversion')) {
                 ++$headReads;
                 $sha = isset($settings['head_race']) && $headReads >= 2 ? str_repeat('f', 40) : $head;
+                if ($refWritten && array_key_exists($refConfirmations, $settings['ref_confirmation_heads'] ?? [])) {
+                    $sha = $settings['ref_confirmation_heads'][$refConfirmations++];
+                }
 
                 return null === $sha ? null : ['object' => ['type' => 'commit', 'sha' => $sha]];
             }
@@ -741,6 +932,23 @@ final class VersionPullRequestServiceTest extends TestCase
             }
             if (str_contains($path, '/contents/')) {
                 return isset($settings['unowned']) ? null : $this->file('old receipt');
+            }
+            if ('GET' === $method && str_contains($path, '/git/trees/')) {
+                $sha = substr($path, strrpos($path, '/') + 1);
+
+                return ['sha' => $sha, 'truncated' => false, 'tree' => str_repeat(
+                    'd',
+                    40,
+                ) === $sha ? [['path' => 'dist', 'type' => 'tree', 'sha' => str_repeat(
+                    '8',
+                    40,
+                )]] : [['path' => 'tool', 'type' => 'blob', 'mode' => '100755', 'sha' => isset($settings['generated_reuse']) ? hash(
+                    'sha1',
+                    "blob 6\0binary",
+                ) : str_repeat(
+                    '7',
+                    40,
+                ), 'size' => 6]]];
             }
             if ('GET' === $method && str_contains($path, '/git/commits/')) {
                 return isset($settings['missing_tree']) ? null : ['tree' => ['sha' => str_repeat('d', 40)]];
@@ -762,6 +970,7 @@ final class VersionPullRequestServiceTest extends TestCase
                 ), 'verification' => $settings['commit_verification'] ?? null, 'author' => ['email' => 'synthetic-super-secret']];
             }
             if ('GET' !== $method && str_contains($path, '/git/refs')) {
+                $refWritten = true;
                 if (! isset($settings['ref_lost_unconfirmed']) && ! isset($settings['ref_success_unconfirmed'])) {
                     $head = $body['sha'];
                 }
@@ -902,6 +1111,17 @@ final class VersionPullRequestServiceTest extends TestCase
         ): bool {
             $this->policyCalls[] = ['inspectHead', $sha];
             $this->referencePolicies[] = $received->resolvePullRequests;
+            $this->generatedPolicies[] = $received->generatedFiles;
+
+            if (isset($settings['legacy_auto_history']) && str_repeat('a', 40) === $sha
+                && ('auto' !== $received->source || [] !== $received->generatedFiles || ! $received->resolvePullRequests)) {
+                return false;
+            }
+
+            if (isset($settings['legacy_generated_policy']) && str_repeat('a', 40) === $sha
+                && [] !== $received->generatedFiles) {
+                return false;
+            }
 
             if (isset($settings['legacy_reference_policy']) && str_repeat('a', 40) === $sha
                 && $received->resolvePullRequests === $settings['resolve_references']) {
@@ -931,7 +1151,23 @@ final class VersionPullRequestServiceTest extends TestCase
             }
         });
 
-        return new VersionPullRequestService(
+        $generated = null;
+        if (isset($settings['generated_native'])) {
+            $generatedGit = $this->createStub(GitRepositoryInterface::class);
+            $generatedGit->method('filesAt')->willReturn([['path' => 'dist/tool', 'mode' => '100755']]);
+            $generatedFiles = $this->createStub(\FastForward\Changelog\Filesystem\ManagedFileStoreInterface::class);
+            $generatedFiles->method('read')->willReturn($settings['generated_bytes'] ?? 'binary');
+            $generatedPaths = $this->createStub(PackagePathResolverInterface::class);
+            $generatedPaths->method('absolutePath')->willReturn('/consumer/dist/tool');
+            $generated = new \FastForward\Changelog\Release\GeneratedFileEvidence(
+                $generatedGit,
+                $generatedFiles,
+                $generatedPaths,
+                $github,
+            );
+        }
+
+        return (new VersionPullRequestService(
             $github,
             $git,
             $planner,
@@ -944,7 +1180,8 @@ final class VersionPullRequestServiceTest extends TestCase
             $this->createStub(TemplateResolverInterface::class),
             $this->createStub(HistoryReleaseFactoryInterface::class),
             $this->createStub(ReleasePlanFactoryInterface::class),
-        )->synchronize(
+            generated: $generated,
+        ))->synchronize(
             $options,
             $input,
         );

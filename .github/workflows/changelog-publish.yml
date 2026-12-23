@@ -16,7 +16,7 @@ on:
         default: ''
 
       runs-on:
-        description: JSON runner labels; Linux with Docker, Bash and Git is required.
+        description: JSON runner labels; Linux with Bash and Git is required. PHP is provisioned by the Action.
         type: string
         default: '["ubuntu-latest"]'
 
@@ -73,6 +73,11 @@ on:
         type: string
         required: false
         default: 'auto'
+
+      generated-files:
+        description: 'JSON array of existing tracked file paths allowed as generated release outputs.'
+        type: string
+        default: '[]'
 
       resolve-pull-requests:
         description: 'Recompute verified fragment PR references before comparing approved release notes.'
@@ -229,7 +234,7 @@ jobs:
           fi
 
       - name: Check Out The Called Workflow Runtime
-        uses: actions/checkout@v6.1.0
+        uses: actions/checkout@v7.0.1
         with:
           repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
           ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
@@ -252,7 +257,7 @@ jobs:
           # The publish operation below still verifies that original Bot ownership.
 
       - name: Check Out Consumer Data
-        uses: actions/checkout@v6.1.0
+        uses: actions/checkout@v7.0.1
         with:
           repository: ${{ inputs.repository || github.repository }}
           ref: ${{ inputs.target-sha }}
@@ -260,11 +265,6 @@ jobs:
           path: project
           fetch-depth: 0
           persist-credentials: false
-
-      - name: Prepare The Trusted Runtime Base Image Cache
-        uses: ./.changelog-runtime/.github/actions/setup-docker
-        with:
-          dockerfile: .changelog-runtime/Dockerfile
 
       - name: Run The Shared Publish Action
         id: operation
@@ -279,6 +279,7 @@ jobs:
           tag-prefix: ${{ inputs.tag-prefix }}
           repository: ${{ inputs.repository || github.repository }}
           source: ${{ inputs.source }}
+          generated-files: ${{ inputs.generated-files }}
           resolve-pull-requests: ${{ inputs.resolve-pull-requests }}
           token: ${{ steps.auth.outputs.token }}
           base-branch: ${{ inputs.base-branch }}
