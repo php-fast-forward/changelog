@@ -876,7 +876,8 @@ final readonly class VersionPullRequestService implements VersionPullRequestServ
      * Creates or refreshes the one PR without retrying a mutation.
      *
      * Existing PR writes are confirmed through their trusted number because a successful PATCH may still return
-     * the previous head; an uncertain create is recovered by its exclusive branch query. Unconfirmed identities,
+     * the previous head. A read repeating known previous head, title or body is retried once.
+     * An uncertain create is recovered by its exclusive branch query. Unconfirmed identities,
      * titles or requested generated bodies fail closed.
      * A null body preserves existing human PR text during a title-only refresh; new PRs receive generated text.
      *
@@ -918,28 +919,71 @@ final readonly class VersionPullRequestService implements VersionPullRequestServ
         if (null !== $pr) {
             $response = $this->github->request('GET', '/repos/' . $repository . '/pulls/' . $pr['number']);
         }
+        $mismatches = $this->pullRequestMismatches($response, $repository, $input, $pr, $head, $body);
+        if (null !== $pr && [] !== $mismatches) {
+            $previous = ['head.sha' => $pr['head']['sha'], 'title' => $pr['title'] ?? null, 'body' => $pr['body'] ?? null];
+            $observed = ['head.sha' => $response['head']['sha'] ?? null, 'title' => $response['title'] ?? null, 'body' => $response['body'] ?? null];
+            $stale = true;
+            foreach ($mismatches as $field) {
+                if (! array_key_exists($field, $previous) || $previous[$field] !== $observed[$field]) {
+                    $stale = false;
+
+                    break;
+                }
+            }
+            if ($stale) {
+                $response = $this->github->request('GET', '/repos/' . $repository . '/pulls/' . $pr['number']);
+                $mismatches = $this->pullRequestMismatches($response, $repository, $input, $pr, $head, $body);
+            }
+        }
         $this->require(
-            null !== $response && GitHubEvidence::pullRequest(
-                $response,
-                $repository,
-                $response['number'] ?? 0,
-            )
-            && (null === $pr || $response['number'] === $pr['number'])
-            && $response['head']['sha'] === $head && $response['head']['ref'] === $input->managedBranch
-            && ($response['base']['ref'] ?? null) === $input->baseBranch
-            && ($response['title'] ?? null) === $input->title
-            && (null === $body || ($response['body'] ?? null) === $body)
-            && GitHubEvidence::identity(
+            [] === $mismatches,
+            'The version PR write was not confirmed. Mismatched fields are ' . implode(', ', $mismatches) . '.',
+        );
+
+        return $response;
+    }
+
+    /**
+     * Compares only intended PR fields and ownership, exposing field names instead of response contents.
+     *
+     * @param  ?array                  $response   Fresh response from the trusted PR endpoint, or null when missing.
+     * @param  string                  $repository Explicit owner/name of the target repository.
+     * @param  VersionPullRequestInput $input      Validated managed branch, base and automation identity.
+     * @param  ?array                  $pr         Previous verified snapshot when refreshing an existing PR.
+     * @param  string                  $head       Intended immutable managed head.
+     * @param  ?string                 $body       Intended generated body, or null when preserving human text.
+     * @return list<string>            Names of mismatched fields without API payload values.
+     */
+    private function pullRequestMismatches(
+        ?array $response,
+        string $repository,
+        VersionPullRequestInput $input,
+        ?array $pr,
+        string $head,
+        ?string $body,
+    ): array {
+        if (null === $response) {
+            return ['response'];
+        }
+        $matches = [
+            'identity' => GitHubEvidence::pullRequest($response, $repository, $response['number'] ?? 0),
+            'number' => null === $pr || ($response['number'] ?? null) === $pr['number'],
+            'head.sha' => ($response['head']['sha'] ?? null) === $head,
+            'head.ref' => ($response['head']['ref'] ?? null) === $input->managedBranch,
+            'base.ref' => ($response['base']['ref'] ?? null) === $input->baseBranch,
+            'title' => ($response['title'] ?? null) === $input->title,
+            'body' => null === $body || ($response['body'] ?? null) === $body,
+            'creator' => GitHubEvidence::identity(
                 $response['user'] ?? null,
                 $input->automationActor,
                 'Bot',
                 $pr['user']['id'] ?? null,
-            )
-            && is_string($response['html_url'] ?? null) && str_starts_with($response['html_url'], 'https://'),
-            'The version PR write was not confirmed as an owned PR at the intended head.',
-        );
+            ),
+            'url' => is_string($response['html_url'] ?? null) && str_starts_with($response['html_url'], 'https://'),
+        ];
 
-        return $response;
+        return array_keys(array_filter($matches, static fn(bool $matches): bool => ! $matches));
     }
 
     /**

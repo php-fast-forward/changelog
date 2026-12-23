@@ -302,6 +302,43 @@ final class VersionPullRequestServiceTest extends TestCase
         self::assertSame(['GET', '/repos/owner/project/pulls/7', null], array_last($this->calls));
     }
 
+    /** Only a read repeating known previous presentation or head is reconciled, without another PATCH. */
+    #[Test]
+    #[TestWith([['body'], false])]
+    #[TestWith([['head.sha'], false])]
+    #[TestWith([['title'], false])]
+    #[TestWith([['body', 'head.sha', 'title'], false])]
+    #[TestWith([['body'], true])]
+    public function confirmsPreviousPrFieldsThroughOneAdditionalRead(array $fields, bool $lostResponse): void
+    {
+        $result = $this->synchronizeFixture([
+            'existing' => true,
+            'pr_title' => 'Previous title',
+            'stale_pr_fields' => $fields,
+            ...($lostResponse ? ['pr_lost_confirmed' => true] : []),
+        ]);
+
+        self::assertSame('updated', $result->status);
+        self::assertCount(1, $this->writes('pulls'));
+        self::assertSame(2, count($this->pullRequestSnapshots));
+    }
+
+    /** A body changed independently is reported by field name and never replaced by a second write. */
+    #[Test]
+    public function unexpectedPrEditStopsReconciliationWithoutLeakingItsContents(): void
+    {
+        $result = $this->synchronizeFixture([
+            'existing' => true,
+            'pr_confirmation' => 'wrong_body',
+        ]);
+
+        self::assertSame('conflict', $result->status);
+        self::assertStringContainsString('body', implode(' ', $result->diagnostics));
+        self::assertStringNotContainsString('Unconfirmed generated body', implode(' ', $result->diagnostics));
+        self::assertCount(1, $this->writes('pulls'));
+        self::assertCount(1, $this->pullRequestSnapshots);
+    }
+
     /** A lost PATCH response cannot confirm a generated body that GitHub never applied to the current branch head. */
     #[Test]
     public function rejectsUnappliedBodyAfterAnUncertainPrUpdate(): void
@@ -320,6 +357,8 @@ final class VersionPullRequestServiceTest extends TestCase
         self::assertCount(1, $this->writes('pulls'));
         self::assertSame('PATCH', $this->writes('pulls')[0][0]);
         self::assertSame($previousBody, array_last($this->pullRequestSnapshots)['body']);
+        self::assertCount(2, $this->pullRequestSnapshots);
+        self::assertStringContainsString('body', implode(' ', $result->diagnostics));
         self::assertSame(['GET', '/repos/owner/project/pulls/7', null], array_last($this->calls));
     }
 
@@ -349,7 +388,7 @@ final class VersionPullRequestServiceTest extends TestCase
         self::assertCount(1, $this->writes('pulls'));
         self::assertSame('PATCH', $this->writes('pulls')[0][0]);
         self::assertSame(
-            [['GET', '/repos/owner/project/pulls/7', null]],
+            array_fill(0, 'stale_head' === $confirmation ? 2 : 1, ['GET', '/repos/owner/project/pulls/7', null]),
             array_values(array_filter(
                 $this->calls,
                 static fn(array $call): bool => 'GET' === $call[0] && str_contains($call[1], '/pulls/'),
@@ -837,6 +876,8 @@ final class VersionPullRequestServiceTest extends TestCase
         } elseif (isset($settings['generated_native'])) {
             $github->method('createBlob')->willReturn(str_repeat('9', 40));
         }
+        $previousPr = null;
+        $prConfirmations = 0;
         $github->method('paginate')->willReturnCallback(static function (string $path) use (&$pr, $settings): array {
             return null === $pr ? [] : (isset($settings['duplicate_pr']) ? [$pr, $pr] : [$pr]);
         });
@@ -848,7 +889,9 @@ final class VersionPullRequestServiceTest extends TestCase
             $base,
             $settings,
             $input,
-            $oldData
+            $oldData,
+            &$previousPr,
+            &$prConfirmations
         ): ?array {
             $this->calls[] = [$method, $path, $body];
             if (isset($settings['read_failure'])) {
@@ -934,6 +977,15 @@ final class VersionPullRequestServiceTest extends TestCase
             if (str_contains($path, '/pulls')) {
                 if ('GET' === $method) {
                     $confirmation = $pr;
+                    if (isset($settings['stale_pr_fields']) && 0 === $prConfirmations++) {
+                        foreach ($settings['stale_pr_fields'] as $field) {
+                            if ('head.sha' === $field) {
+                                $confirmation['head']['sha'] = $previousPr['head']['sha'];
+                            } else {
+                                $confirmation[$field] = $previousPr[$field];
+                            }
+                        }
+                    }
                     switch ($settings['pr_confirmation'] ?? null) {
                         case 'stale_head':
                             $confirmation['head']['sha'] = str_repeat('a', 40);
@@ -998,6 +1050,7 @@ final class VersionPullRequestServiceTest extends TestCase
 
                     throw new RuntimeException('synthetic-super-secret');
                 }
+                $previousPr = $pr;
                 $previousBody = $pr['body'] ?? null;
                 $pr = $this->pr($input->automationActor, 'Bot', $input->managedBranch);
                 $pr['title'] = $body['title'];
