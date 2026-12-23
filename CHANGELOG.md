@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Confirm a managed branch update after one stale read of its previous tip and report the expected and observed head when confirmation fails. ([#116](https://github.com/php-fast-forward/changelog/pull/116), [#113](https://github.com/php-fast-forward/changelog/issues/113))
+- Confirm version PR updates after one read of their previous fields and report sanitized field names without repeating a write or replacing competing edits. ([#115](https://github.com/php-fast-forward/changelog/pull/115), [#114](https://github.com/php-fast-forward/changelog/issues/114))
 
 ## [0.7.1] - 2026-11-16
 
