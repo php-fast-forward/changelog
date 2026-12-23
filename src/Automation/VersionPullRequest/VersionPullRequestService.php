@@ -967,7 +967,11 @@ final readonly class VersionPullRequestService implements VersionPullRequestServ
             return ['response'];
         }
         $matches = [
-            'identity' => GitHubEvidence::pullRequest($response, $repository, $response['number'] ?? 0),
+            'identity' => is_int($response['number'] ?? null) && GitHubEvidence::pullRequest(
+                $response,
+                $repository,
+                $response['number'],
+            ),
             'number' => null === $pr || ($response['number'] ?? null) === $pr['number'],
             'head.sha' => ($response['head']['sha'] ?? null) === $head,
             'head.ref' => ($response['head']['ref'] ?? null) === $input->managedBranch,

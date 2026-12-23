@@ -369,6 +369,7 @@ final class VersionPullRequestServiceTest extends TestCase
     #[TestWith(['foreign_creator'])]
     #[TestWith(['foreign_creator_id'])]
     #[TestWith(['wrong_number'])]
+    #[TestWith(['malformed_number'])]
     #[TestWith(['wrong_repository'])]
     #[TestWith(['wrong_branch'])]
     #[TestWith(['wrong_base_branch'])]
@@ -382,6 +383,9 @@ final class VersionPullRequestServiceTest extends TestCase
     {
         $result = $this->synchronizeFixture(['existing' => true, 'pr_confirmation' => $confirmation]);
         self::assertSame('conflict', $result->status);
+        if ('malformed_number' === $confirmation) {
+            self::assertStringContainsString('identity', implode(' ', $result->diagnostics));
+        }
         self::assertSame(str_repeat('c', 40), $result->headSha);
         self::assertNotEmpty($result->diagnostics);
         self::assertStringNotContainsString('super-secret', implode(' ', $result->diagnostics));
@@ -1005,6 +1009,10 @@ final class VersionPullRequestServiceTest extends TestCase
                             break;
                         case 'wrong_number':
                             $confirmation['number'] = 8;
+
+                            break;
+                        case 'malformed_number':
+                            $confirmation['number'] = '7';
 
                             break;
                         case 'wrong_repository':
