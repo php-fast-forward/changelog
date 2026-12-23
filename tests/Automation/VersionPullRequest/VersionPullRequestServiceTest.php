@@ -759,6 +759,48 @@ final class VersionPullRequestServiceTest extends TestCase
         self::assertCount(1, $this->writes('pulls'));
     }
 
+    /** A stale read of the previous tip is reconciled once without another reference mutation. */
+    #[Test]
+    #[TestWith([false, false])]
+    #[TestWith([true, false])]
+    #[TestWith([false, true])]
+    #[TestWith([true, true])]
+    public function confirmsTheNewHeadAfterOneReadOfThePreviousTip(bool $existing, bool $lostResponse): void
+    {
+        $old = $existing ? str_repeat('a', 40) : null;
+        $result = $this->synchronizeFixture([
+            ...($existing ? ['existing' => true] : []),
+            ...($lostResponse ? ['ref_lost_confirmed' => true] : []),
+            'ref_confirmation_heads' => [$old, str_repeat('c', 40)],
+        ]);
+
+        self::assertSame($existing ? 'updated' : 'created', $result->status);
+        self::assertCount(1, $this->writes('refs'));
+        self::assertCount(1, $this->writes('pulls'));
+    }
+
+    /** An unknown writer stops confirmation immediately and repeated old reads have a fixed limit. */
+    #[Test]
+    #[TestWith([['aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'], 2])]
+    #[TestWith([['ffffffffffffffffffffffffffffffffffffffff', 'cccccccccccccccccccccccccccccccccccccccc'], 1])]
+    public function refusesUnconfirmedHeadWithoutRepeatingTheReferenceWrite(array $heads, int $reads): void
+    {
+        $result = $this->synchronizeFixture(['existing' => true, 'ref_confirmation_heads' => $heads]);
+
+        self::assertSame('conflict', $result->status);
+        self::assertStringContainsString('managed_head', implode(' ', $result->diagnostics));
+        self::assertStringNotContainsString('super-secret', implode(' ', $result->diagnostics));
+        self::assertCount(1, $this->writes('refs'));
+        self::assertSame([], $this->writes('pulls'));
+        self::assertSame(3 + $reads, count(array_filter(
+            $this->calls,
+            static fn(array $call): bool => 'GET' === $call[0] && str_ends_with(
+                $call[1],
+                '/git/ref/heads/changelog%2Fversion',
+            ),
+        )));
+    }
+
     private function writes(string $suffix = ''): array
     {
         return array_values(
@@ -824,7 +866,8 @@ final class VersionPullRequestServiceTest extends TestCase
                 $pr['head']['sha'] = str_repeat('f', 40);
             }
         }
-        $baseReads = $headReads = $localReads = 0;
+        $baseReads = $headReads = $localReads = $refConfirmations = 0;
+        $refWritten = false;
         $github = isset($settings['generated_reuse']) ? $this->createMockForIntersectionOfInterfaces(
             [GitHubClientInterface::class, \FastForward\Changelog\GitHub\GitHubBlobTransportInterface::class],
         ) : (isset($settings['generated_native']) ? $this->createStubForIntersectionOfInterfaces(
@@ -845,6 +888,8 @@ final class VersionPullRequestServiceTest extends TestCase
             &$pr,
             &$baseReads,
             &$headReads,
+            &$refWritten,
+            &$refConfirmations,
             $base,
             $settings,
             $input,
@@ -876,6 +921,9 @@ final class VersionPullRequestServiceTest extends TestCase
             if (str_ends_with($path, '/git/ref/heads/changelog%2Fversion')) {
                 ++$headReads;
                 $sha = isset($settings['head_race']) && $headReads >= 2 ? str_repeat('f', 40) : $head;
+                if ($refWritten && array_key_exists($refConfirmations, $settings['ref_confirmation_heads'] ?? [])) {
+                    $sha = $settings['ref_confirmation_heads'][$refConfirmations++];
+                }
 
                 return null === $sha ? null : ['object' => ['type' => 'commit', 'sha' => $sha]];
             }
@@ -922,6 +970,7 @@ final class VersionPullRequestServiceTest extends TestCase
                 ), 'verification' => $settings['commit_verification'] ?? null, 'author' => ['email' => 'synthetic-super-secret']];
             }
             if ('GET' !== $method && str_contains($path, '/git/refs')) {
+                $refWritten = true;
                 if (! isset($settings['ref_lost_unconfirmed']) && ! isset($settings['ref_success_unconfirmed'])) {
                     $head = $body['sha'];
                 }
