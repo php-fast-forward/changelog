@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.7.2] - 2026-12-23
+## [0.7.2] - 2026-12-24
 
 ### Changed
 
@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Update dependencies: `actions/create-github-app-token`.
 
   ([#103](https://github.com/php-fast-forward/changelog/pull/103), @dependabot[bot])
+
+- Update dependencies: `league/commonmark`, `rector/rector`, and `symplify/easy-coding-standard`. ([#111](https://github.com/php-fast-forward/changelog/pull/111), @dependabot[bot])
 
 ### Fixed
 
