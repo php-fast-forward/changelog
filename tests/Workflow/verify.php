@@ -498,7 +498,10 @@ verifyWorkflow(
     'Manual recovery must use trusted code, a hosted runner and the immutable API base.',
 );
 verifyWorkflow(
-    str_contains($lifecycle['jobs']['version']['if'], "inputs.dependabot-pull-request == 0 && inputs.dependabot-head-sha == ''")
+    str_contains(
+        $lifecycle['jobs']['version']['if'],
+        "inputs.dependabot-pull-request == 0 && inputs.dependabot-head-sha == ''",
+    )
         && str_contains($lifecycle['jobs']['publish']['if'], "github.event_name == 'pull_request_target'")
         && str_contains($lifecycle['jobs']['check']['if'], "github.event_name == 'pull_request'"),
     'Recovery must preserve the ordinary check and must not route to versioning or publication.',
