@@ -79,6 +79,11 @@ on:
         type: string
         required: true
 
+      dispatch-base-branch:
+        description: 'Opt in to manual recovery for this default base branch.'
+        type: string
+        default: ''
+
       security-alert-numbers:
         description: 'JSON array of PR-associated alert numbers from trusted metadata.'
         type: string
@@ -128,7 +133,7 @@ permissions: {}
 jobs:
   changelog:
     name: Create Dependabot Fragment
-    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    runs-on: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-latest"]' || inputs.runs-on) }}
     timeout-minutes: 15
     permissions:
       contents: write
@@ -156,6 +161,9 @@ jobs:
           FF_EVENT_PR: ${{ github.event.pull_request.number }}
           FF_HEAD_SHA: ${{ inputs.head-sha }}
           FF_PR_NUMBER: ${{ inputs.pull-request }}
+          FF_DISPATCH_BASE: ${{ inputs.dispatch-base-branch }}
+          FF_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          FF_REPOSITORY: ${{ inputs.repository || github.repository }}
         run: |
           set -euo pipefail
 
@@ -177,7 +185,15 @@ jobs:
             exit 1
           fi
 
-          if [[ "$FF_EVENT_NAME" != pull_request_target \
+          if [[ "$FF_EVENT_NAME" == workflow_dispatch ]]; then
+            if [[ -z "$FF_DISPATCH_BASE" || "$FF_DISPATCH_BASE" != "$FF_DEFAULT_BRANCH" \
+                || "$GITHUB_REF" != "refs/heads/$FF_DISPATCH_BASE" \
+                || "$FF_REPOSITORY" != "$GITHUB_REPOSITORY" \
+                || ! "$FF_PR_NUMBER" =~ ^[1-9][0-9]*$ || ! "$FF_HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+              echo "::error::Dependabot recovery requires the caller default branch, PR number and exact head."
+              exit 1
+            fi
+          elif [[ "$FF_EVENT_NAME" != pull_request_target \
               || "$FF_EVENT_AUTHOR" != "dependabot[bot]" \
               || "$FF_PR_NUMBER" != "$FF_EVENT_PR" \
               || "$FF_HEAD_SHA" != "$FF_EVENT_HEAD" \
@@ -195,6 +211,29 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: Check Out The Verified Metadata Action
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: dependabot/fetch-metadata
+          ref: 25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+          path: .dependabot-metadata
+          persist-credentials: false
+
+      - name: Collect Verified Dispatch Metadata
+        if: github.event_name == 'workflow_dispatch'
+        id: dispatch-metadata
+        uses: actions/github-script@v9.0.0
+        env:
+          FF_PR_NUMBER: ${{ inputs.pull-request }}
+          FF_HEAD_SHA: ${{ inputs.head-sha }}
+          FF_BASE_BRANCH: ${{ inputs.dispatch-base-branch }}
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const { collect } = require('./.changelog-runtime/.github/scripts/dependabot-dispatch.cjs');
+            await collect({ github, context, core });
+
       - name: Authenticate Trusted GitHub Operations
         id: auth
         uses: ./.changelog-runtime/.github/actions/github-auth
@@ -205,19 +244,21 @@ jobs:
           fallback-token: ${{ github.token }}
           repository: ${{ inputs.repository || github.repository }}
           operation: dependabot
+          base-branch: ${{ inputs.dispatch-base-branch }}
           read-dependabot-alerts: ${{ inputs.security-alert-numbers != '' && inputs.security-alert-numbers != '[]' }}
 
       - name: Check Out Consumer Data
         uses: actions/checkout@v7.0.1
         with:
           repository: ${{ inputs.repository || github.repository }}
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ steps.dispatch-metadata.outputs.base-sha || github.event.pull_request.base.sha }}
           token: ${{ steps.auth.outputs.token }}
           path: project
           fetch-depth: 0
           persist-credentials: false
 
       - name: Collect Verified Dependabot Metadata
+        if: github.event_name != 'workflow_dispatch'
         id: metadata
         uses: dependabot/fetch-metadata@v3.1.0
         with:
@@ -244,6 +285,6 @@ jobs:
           security-alert-numbers: ${{ inputs.security-alert-numbers }}
           include-dev: ${{ inputs.include-dev }}
           include-actions: ${{ inputs.include-actions }}
-          dependency-names: ${{ steps.metadata.outputs.dependency-names }}
-          dependency-type: ${{ steps.metadata.outputs.dependency-type }}
-          ecosystem: ${{ steps.metadata.outputs.package-ecosystem }}
+          dependency-names: ${{ steps.dispatch-metadata.outputs.dependency-names || steps.metadata.outputs.dependency-names }}
+          dependency-type: ${{ steps.dispatch-metadata.outputs.dependency-type || steps.metadata.outputs.dependency-type }}
+          ecosystem: ${{ steps.dispatch-metadata.outputs.package-ecosystem || steps.metadata.outputs.package-ecosystem }}
