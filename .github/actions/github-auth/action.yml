@@ -49,6 +49,8 @@ runs:
         FF_AUTH_OPERATION: ${{ inputs.operation }}
         FF_AUTH_READ_ALERTS: ${{ inputs.read-dependabot-alerts }}
         FF_AUTH_BRANCH: ${{ inputs.base-branch || github.event.repository.default_branch }}
+        FF_AUTH_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        FF_AUTH_CALLER_REPOSITORY: ${{ github.repository }}
         FF_AUTH_EVENT: ${{ github.event_name }}
         FF_AUTH_REF: ${{ github.ref }}
         FF_AUTH_ACTION: ${{ github.event.action }}
@@ -127,6 +129,14 @@ runs:
               if [[ "$FF_AUTH_ACTION" == closed || "$FF_AUTH_AUTHOR" != 'dependabot[bot]' \
                   || "$FF_AUTH_HEAD_REPOSITORY" != "$FF_AUTH_REPOSITORY" ]]; then
                 echo '::error::App fragment authentication requires an open same-repository Dependabot event.'
+                exit 1
+              fi
+              ;;
+            dependabot:workflow_dispatch)
+              if [[ -z "$FF_AUTH_DEFAULT_BRANCH" || "$FF_AUTH_BRANCH" != "$FF_AUTH_DEFAULT_BRANCH" \
+                  || "$FF_AUTH_REF" != "refs/heads/$FF_AUTH_DEFAULT_BRANCH" \
+                  || "$FF_AUTH_REPOSITORY" != "$FF_AUTH_CALLER_REPOSITORY" ]]; then
+                echo '::error::App fragment recovery requires the caller repository default branch.'
                 exit 1
               fi
               ;;

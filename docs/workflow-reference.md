@@ -163,7 +163,7 @@ repository/organization policy can still restrict it.
 | Lifecycle | `contents: write`, `pull-requests: write`, `issues: read`, `statuses: write` | Caller routes `pull_request`, `pull_request_target`, base `push` and `workflow_dispatch`. |
 | Check | `contents: read`, `pull-requests: read`, `issues: read` | `pull_request` with exact head/base identities. |
 | Feedback | `contents: read`, `pull-requests: write`, `issues: read`, `statuses: write` | Trusted `pull_request_target`, or selected-base push/manual event for generated heads. |
-| Dependabot | `contents: write`, `pull-requests: read` | Trusted `pull_request_target` for a verified same-repository Dependabot PR. |
+| Dependabot | `contents: write`, `pull-requests: read` | Trusted `pull_request_target` or opt-in default-branch dispatch for a verified same-repository Dependabot PR. |
 | Version | `contents: write`, `pull-requests: write`, `issues: read` | Push/manual dispatch on the maintained base. |
 | Publish | `contents: write`, `pull-requests: read` | Closed, merged configured PR under `pull_request_target`. |
 | History | `contents: read` | Trusted base maintenance, normally manual dispatch. |
@@ -172,6 +172,27 @@ An App needs the corresponding installation permissions. Explicit security
 alerts additionally require Dependabot alerts read permission on the chosen
 token; it is not enabled merely by listing an alert number. PR creation with
 the default token also needs the repository's Actions PR-creation setting.
+
+#### Recover a missing Dependabot fragment
+
+When GitHub prevents the privileged event from starting, keep the ordinary
+`pull_request` contribution check enabled. Adopt the reviewed workflow and
+copy the two dispatch inputs and their forwarding expressions from the
+[consumer example](../resources/workflows/changelog.yml). Dispatch the caller
+from its default branch with the open Dependabot PR number and its full current
+head SHA. The PR must target that same default branch.
+
+This dispatch runs fragment authoring on a GitHub-hosted runner. It retrieves the
+live PR via GitHub and runs the pinned Dependabot metadata verifier with both
+verification checks enabled. It checks out only the trusted workflow runtime
+and base revision. It does not prepare or publish a release.
+
+After authoring, check that the ordinary contribution validation runs on the
+resulting head. If the default token does not trigger that run, use the existing,
+authorized GitHub App credential route; see [credential setup](github-app.md).
+An authoring run does not satisfy the contribution check, other required checks,
+or independent review. Dispatch with both fields empty retains the normal
+version workflow.
 
 ### Workflow outputs
 

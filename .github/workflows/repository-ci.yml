@@ -563,7 +563,7 @@ jobs:
               github.event.pull_request.user.login != 'dependabot[bot]' &&
               steps.coverage.outputs.file != '' }}
         # Dependabot's restricted token still gets the report artifact.
-        uses: marocchino/sticky-pull-request-comment@v3.0.5
+        uses: marocchino/sticky-pull-request-comment@v4.0.2
         with:
           header: code-coverage-overview
           number: ${{ github.event.pull_request.number }}
