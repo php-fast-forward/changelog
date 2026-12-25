@@ -253,9 +253,10 @@ verifyWorkflow(
         ],
         'pull_request_target' => ['branches' => ['main'], 'types' => ['opened', 'synchronize', 'reopened', 'closed']],
         'push' => ['branches' => ['main']],
-        'workflow_dispatch' => null,
-    ] === $repository['on'],
-    'The internal caller preserves contribution/publication events; manual dispatch qualifies version preparation only.',
+    ] === array_diff_key($repository['on'], ['workflow_dispatch' => true])
+        && ['dependabot-pull-request', 'dependabot-head-sha']
+            === array_keys($repository['on']['workflow_dispatch']['inputs'] ?? []),
+    'The internal caller preserves contribution/publication events and limits manual recovery inputs.',
 );
 $repositoryCheck = $repository['jobs']['check'];
 $repositoryLifecycle = $repository['jobs']['changelog'];
@@ -285,7 +286,9 @@ verifyWorkflow(
 );
 verifyWorkflow(
     './.github/workflows/changelog.yml' === $repositoryLifecycle['uses']
-        && "github.event_name == 'pull_request_target'" === $repositoryLifecycle['if']
+        && str_contains($repositoryLifecycle['if'], "github.event_name == 'pull_request_target'")
+        && str_contains($repositoryLifecycle['if'], 'inputs.dependabot-pull-request || inputs.dependabot-head-sha')
+        && '${{ inputs.dependabot-pull-request || 0 }}' === $repositoryLifecycle['with']['dependabot-pull-request']
         && false === $repositoryLifecycle['with']['prepare-release']
         && true === $repositoryLifecycle['with']['publish']
         && 'main' === $repositoryLifecycle['with']['base-branch']
@@ -384,7 +387,7 @@ verifyWorkflow(
 );
 $assertions += 3;
 
-// Every public entrypoint must preserve the caller's runner selection through nested jobs.
+// Public entrypoints preserve caller runner selection except hosted manual fragment recovery.
 foreach (['changelog', 'changelog-check', 'changelog-dependabot', 'changelog-history',
     'changelog-pr-status', 'changelog-publish', 'changelog-version'] as $entrypoint) {
     $workflow = Yaml::parseFile($root . '/.github/workflows/' . $entrypoint . '.yml');
@@ -395,11 +398,14 @@ foreach (['changelog', 'changelog-check', 'changelog-dependabot', 'changelog-his
     );
     ++$assertions;
     foreach ($workflow['jobs'] as $job) {
+        $jobRunner = 'changelog-dependabot' === $entrypoint
+            ? '${{ fromJSON(github.event_name == \'workflow_dispatch\' && \'["ubuntu-latest"]\' || inputs.runs-on) }}'
+            : '${{ fromJSON(inputs.runs-on) }}';
         verifyWorkflow(
             isset($job['uses'])
                 ? '${{ inputs.runs-on }}' === ($job['with']['runs-on'] ?? null)
-                : '${{ fromJSON(inputs.runs-on) }}' === ($job['runs-on'] ?? null),
-            $entrypoint . ': every job must inherit the caller-selected runner.',
+                : $jobRunner === ($job['runs-on'] ?? null),
+            $entrypoint . ': runner routing must match the public contract.',
         );
         ++$assertions;
     }
@@ -478,11 +484,32 @@ verifyWorkflow(
 );
 $assertions += 6;
 
+$dispatchMetadata = workflowStep($fragment, 'Collect Verified Dispatch Metadata');
+$dispatchCheckout = workflowStep($fragment, 'Check Out The Verified Metadata Action');
+verifyWorkflow(
+    "github.event_name == 'workflow_dispatch'" === $dispatchMetadata['if']
+        && "github.event_name == 'workflow_dispatch'" === $dispatchCheckout['if']
+        && 'dependabot/fetch-metadata' === $dispatchCheckout['with']['repository']
+        && '25dd0e34f4fe68f24cc83900b1fe3fe149efef98' === $dispatchCheckout['with']['ref']
+        && false === $dispatchCheckout['with']['persist-credentials']
+        && str_contains($fragment['runs-on'], 'ubuntu-latest')
+        && '${{ steps.dispatch-metadata.outputs.base-sha || github.event.pull_request.base.sha }}'
+            === workflowStep($fragment, 'Check Out Consumer Data')['with']['ref'],
+    'Manual recovery must use trusted code, a hosted runner and the immutable API base.',
+);
+verifyWorkflow(
+    str_contains($lifecycle['jobs']['version']['if'], "inputs.dependabot-pull-request == 0 && inputs.dependabot-head-sha == ''")
+        && str_contains($lifecycle['jobs']['publish']['if'], "github.event_name == 'pull_request_target'")
+        && str_contains($lifecycle['jobs']['check']['if'], "github.event_name == 'pull_request'"),
+    'Recovery must preserve the ordinary check and must not route to versioning or publication.',
+);
+$assertions += 2;
+
 // This pinned action reads optional lookup flags as strings: even the literal "false" enables a lookup.
 foreach ([$dependabot] as $workflow) {
     foreach ($workflow['jobs'] as $job) {
         foreach ($job['steps'] ?? [] as $step) {
-            if (($step['uses'] ?? null) !== 'dependabot/fetch-metadata@v2.5.0') {
+            if (($step['uses'] ?? null) !== 'dependabot/fetch-metadata@v3.1.0') {
                 continue;
             }
             verifyWorkflow(
@@ -577,7 +604,7 @@ verifyWorkflow(
         && ! isset($lifecycle['jobs']['check']['secrets']),
     'Untrusted PR-head checks must never receive App credentials.',
 );
-$assertions += 3;
+$assertions += 2;
 foreach (['changelog', 'changelog-dependabot', 'changelog-history', 'changelog-pr-status',
     'changelog-publish', 'changelog-version'] as $entrypoint) {
     $workflow = Yaml::parseFile($root . '/.github/workflows/' . $entrypoint . '.yml');
@@ -886,6 +913,7 @@ try {
         'FF_AUTH_REPOSITORY' => 'fixture/consumer', 'FF_AUTH_OPERATION' => 'version',
         'FF_AUTH_READ_ALERTS' => 'false',
         'FF_AUTH_BRANCH' => 'main', 'FF_AUTH_EVENT' => 'push', 'FF_AUTH_REF' => 'refs/heads/main',
+        'FF_AUTH_DEFAULT_BRANCH' => 'main', 'FF_AUTH_CALLER_REPOSITORY' => 'fixture/consumer',
         'FF_AUTH_ACTION' => 'opened', 'FF_AUTH_AUTHOR' => 'dependabot[bot]',
         'FF_AUTH_HEAD_REPOSITORY' => 'fixture/consumer', 'FF_AUTH_MERGED' => 'true',
     ];
@@ -909,6 +937,11 @@ try {
         [[...$appCredentials, 'FF_AUTH_OPERATION' => 'dependabot', 'FF_AUTH_EVENT' => 'pull_request_target'], 0, true],
         [[...$appCredentials, 'FF_AUTH_OPERATION' => 'dependabot', 'FF_AUTH_EVENT' => 'pull_request_target', 'FF_AUTH_AUTHOR' => 'human'], 1, false],
         [[...$appCredentials, 'FF_AUTH_OPERATION' => 'dependabot', 'FF_AUTH_EVENT' => 'pull_request_target', 'FF_AUTH_HEAD_REPOSITORY' => 'fork/consumer'], 1, false],
+        [[...$appCredentials, 'FF_AUTH_OPERATION' => 'dependabot', 'FF_AUTH_EVENT' => 'workflow_dispatch'], 0, true],
+        [[...$appCredentials, 'FF_AUTH_OPERATION' => 'dependabot', 'FF_AUTH_EVENT' => 'workflow_dispatch',
+            'FF_AUTH_BRANCH' => 'feature', 'FF_AUTH_REF' => 'refs/heads/feature'], 1, false],
+        [[...$appCredentials, 'FF_AUTH_OPERATION' => 'dependabot', 'FF_AUTH_EVENT' => 'workflow_dispatch',
+            'FF_AUTH_REPOSITORY' => 'other/repo'], 1, false],
         [[...$appCredentials, 'FF_AUTH_OPERATION' => 'publish', 'FF_AUTH_EVENT' => 'pull_request_target', 'FF_AUTH_ACTION' => 'closed'], 0, true],
         [['FF_AUTH_CLIENT_ID' => 'Iv23.fixture', 'FF_AUTH_OPERATION' => 'publish',
             'FF_AUTH_EVENT' => 'pull_request_target', 'FF_AUTH_ACTION' => 'closed'], 1, false],
@@ -1477,6 +1510,12 @@ $impactFixtures->setTimeout(30);
 $impactFixtures->mustRun();
 echo $impactFixtures->getOutput();
 $assertions += 9;
+
+$dispatchFixtures = new Process(['node', '--test', $root . '/tests/Workflow/dependabot-dispatch.test.cjs'], $root);
+$dispatchFixtures->setTimeout(30);
+$dispatchFixtures->mustRun();
+echo $dispatchFixtures->getOutput();
+$assertions += 3;
 
 echo json_encode(['status' => 'passed', 'workflow_cases' => $assertions, 'network_requests' => 0,
     'publication' => false, 'consumer_installation' => false], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT) . PHP_EOL;

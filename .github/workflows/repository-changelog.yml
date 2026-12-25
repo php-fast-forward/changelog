@@ -12,12 +12,24 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      dependabot-pull-request:
+        description: Dependabot PR number for fragment recovery (main only)
+        type: number
+        default: 0
+      dependabot-head-sha:
+        description: Exact Dependabot PR head SHA for fragment recovery
+        type: string
+        default: ''
 
 permissions: {}
 
 jobs:
   quality:
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' &&
+       !inputs.dependabot-pull-request && !inputs.dependabot-head-sha)
     permissions:
       contents: read
       actions: read
@@ -48,7 +60,10 @@ jobs:
 
   changelog:
     name: Changelog Lifecycle
-    if: github.event_name == 'pull_request_target'
+    if: >-
+      github.event_name == 'pull_request_target' ||
+      (github.event_name == 'workflow_dispatch' &&
+       (inputs.dependabot-pull-request || inputs.dependabot-head-sha))
     # Each public operation owns its lock; reusing a nested group here would deadlock.
     permissions:
       contents: write
@@ -58,6 +73,8 @@ jobs:
     uses: ./.github/workflows/changelog.yml
     with:
       base-branch: main
+      dependabot-pull-request: ${{ inputs.dependabot-pull-request || 0 }}
+      dependabot-head-sha: ${{ inputs.dependabot-head-sha || '' }}
       managed-branch: changelog/version
       source: tags
       generated-files: '["dist/changelog"]'
@@ -78,6 +95,7 @@ jobs:
     needs: quality
     if: >-
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      !inputs.dependabot-pull-request && !inputs.dependabot-head-sha &&
       github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15

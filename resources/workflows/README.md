@@ -19,8 +19,10 @@ Before enabling it:
    an older published revision whose default was disabled. Verify defaults and
    supported inputs at the selected reusable ref.
 
-Public repositories must also review the consumer's [Actions event policy](../../docs/actions-event-policy.md)
-to permit the trusted `pull_request_target` route for this caller.
+Review the consumer's [Actions event policy](../../docs/actions-event-policy.md).
+If policy blocks the trusted PR event, a maintainer can use
+[default-branch dispatch for Dependabot fragment recovery](../../docs/workflow-reference.md#recover-a-missing-dependabot-fragment).
+This dispatch leaves the normal contribution check in place.
 
 Jobs use `ubuntu-latest` by default; no repository variable is required.
 Optionally pass `runs-on` as a JSON array of Linux runner labels, for example
