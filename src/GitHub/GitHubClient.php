@@ -363,10 +363,10 @@ final readonly class GitHubClient implements GitHubClientInterface, GitHubFilter
     /**
      * Performs one request and classifies transient failures without retaining response details.
      *
-     * @param string                      $method        Explicit HTTP method.
-     * @param string                      $relativePath  Scoped GitHub API endpoint.
-     * @param array<string,mixed>|null     $body          Optional JSON payload.
-     * @param ?iterable<string>            $bodyStream    Optional encoded streaming body.
+     * @param  string                                       $method       Explicit HTTP method.
+     * @param  string                                       $relativePath Scoped GitHub API endpoint.
+     * @param  array<string,mixed>|null                     $body         Optional JSON payload.
+     * @param  ?iterable<string>                            $bodyStream   Optional encoded streaming body.
      * @return array{0:?array,1:array<string,list<string>>} Decoded payload and normalized HTTP response headers.
      */
     private function exchangeOnce(string $method, string $relativePath, ?array $body, ?iterable $bodyStream): array
@@ -383,14 +383,21 @@ final readonly class GitHubClient implements GitHubClientInterface, GitHubFilter
                     $seconds = null !== $after && 1 === preg_match('/\A[0-9]+\z/', $after)
                         ? (strlen($after) > 2 ? 31 : (int) $after)
                         : null;
-                    throw new GitHubTransientException('GitHub API request failed with HTTP ' . $status . '.', $seconds);
+
+                    throw new GitHubTransientException(
+                        'GitHub API request failed with HTTP ' . $status . '.',
+                        $seconds,
+                    );
                 }
+
                 throw new RuntimeException('GitHub API request failed with HTTP ' . $status . '.');
             }
 
             return [$response->toArray(false), $response->getHeaders(false)];
         } catch (TransportExceptionInterface) {
-            throw new GitHubTransientException('GitHub transport or JSON decoding failed; response details were withheld.');
+            throw new GitHubTransientException(
+                'GitHub transport or JSON decoding failed; response details were withheld.',
+            );
         } catch (ExceptionInterface) {
             throw new RuntimeException('GitHub transport or JSON decoding failed; response details were withheld.');
         }
