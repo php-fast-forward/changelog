@@ -25,15 +25,14 @@ final readonly class DependabotInputFactory implements DependabotInputFactoryInt
     /**
      * Rejects unsafe metadata before returning deterministic names and alert numbers.
      *
-     * Normalizes only the exact upstream github_actions ecosystem to canonical github-actions.
+     * Normalizes exact upstream ecosystem aliases to their canonical names.
      *
      * @param  int              $pullRequest          Positive pull-request number associated with the approved automation snapshot.
      * @param  string           $expectedHeadSha      Complete Dependabot PR head bound to the verified metadata snapshot.
      * @param  list<string>     $packageNames         Explicit updated package identifiers collected from verified Dependabot
      *                                                metadata.
      * @param  string           $dependencyType       Verified production, development or indirect dependency scope.
-     * @param  string           $ecosystem            Verified dependency ecosystem, with the upstream GitHub Actions alias normalized by the
-     *                                                factory.
+     * @param  string           $ecosystem            Verified dependency ecosystem, with upstream aliases normalized by the factory.
      * @param  list<int>        $securityAlertNumbers Positive PR-associated alert numbers that require current matching
      *                                                security evidence.
      * @param  bool             $includeDev           Whether direct development dependency updates may generate a fragment.
@@ -52,7 +51,11 @@ final readonly class DependabotInputFactory implements DependabotInputFactoryInt
         bool $includeDev = true,
         bool $includeActions = true,
     ): DependabotInput {
-        $ecosystem = 'github_actions' === $ecosystem ? 'github-actions' : $ecosystem;
+        $ecosystem = match ($ecosystem) {
+            'github_actions' => 'github-actions',
+            'npm_and_yarn' => 'npm',
+            default => $ecosystem,
+        };
 
         if ($pullRequest < 1 || ! GitHubEvidence::sha($expectedHeadSha) || [] === $packageNames
             || ! in_array($dependencyType, ['direct:production', 'direct:development', 'indirect'], true)
