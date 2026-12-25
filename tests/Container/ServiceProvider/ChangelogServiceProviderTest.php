@@ -26,6 +26,8 @@ use FastForward\Changelog\Git\GitCommitTreeReaderInterface;
 use FastForward\Changelog\Git\GitRepositoryInterface;
 use FastForward\Changelog\GitHub\GitHubClient;
 use FastForward\Changelog\GitHub\GitHubClientInterface;
+use FastForward\Changelog\GitHub\GitHubRetryPolicy;
+use FastForward\Changelog\GitHub\GitHubTransientException;
 use FastForward\Changelog\History\Factory\HistoryReleaseFactory;
 use FastForward\Changelog\History\HistoryCodec;
 use FastForward\Changelog\History\Import\HistoryImporter;
@@ -98,6 +100,8 @@ require_once __DIR__ . '/Fixture/runtime.php';
 #[UsesClass(ReleaseOptions::class)]
 #[UsesClass(GitHubOutputWriter::class)]
 #[UsesClass(GitHubClient::class)]
+#[UsesClass(GitHubRetryPolicy::class)]
+#[UsesClass(GitHubTransientException::class)]
 #[UsesClass(\FastForward\Changelog\Version\VersionBaselineResolver::class)]
 #[UsesClass(PublicationService::class)]
 #[UsesClass(PublicationEvidenceValidator::class)]
@@ -329,16 +333,19 @@ final class ChangelogServiceProviderTest extends TestCase
     {
         $factories = (new ChangelogServiceProvider())->getFactories();
         $container = $this->createMock(ContainerInterface::class);
+        $limited = $this->createStub(ResponseInterface::class);
+        $limited->method('getStatusCode')->willReturn(429);
+        $limited->method('getHeaders')->willReturn(['retry-after' => ['2']]);
         $response = $this->createStub(ResponseInterface::class);
         $response->method('getStatusCode')->willReturn(200);
         $response->method('toArray')->willReturn(['fixture' => true]);
         $response->method('getHeaders')->willReturn([]);
         $http = $this->createMock(HttpClientInterface::class);
-        $http->expects(self::once())->method('request')->with('GET', 'https://api.example.test/meta', [
+        $http->expects(self::exactly(2))->method('request')->with('GET', 'https://api.example.test/meta', [
             'headers' => ['Accept' => 'application/vnd.github+json', 'X-GitHub-Api-Version' => '2026-03-10',
                 'User-Agent' => 'FastForward-Changelog', 'Authorization' => 'Bearer fixture-token'],
             'max_redirects' => 0,
-        ])->willReturn($response);
+        ])->willReturn($limited, $response);
         $timezone = new DateTimeZone('UTC');
         $container->expects(self::exactly(7))->method('get')->willReturnMap(
             [[HttpClientInterface::class, $http],
@@ -352,7 +359,13 @@ final class ChangelogServiceProviderTest extends TestCase
         );
         self::assertInstanceOf(ProcessFactory::class, $factories[ProcessFactory::class]($container));
         self::assertInstanceOf(HttpClientInterface::class, $factories[HttpClientInterface::class]());
-        self::assertSame(['fixture' => true], $factories[GitHubClient::class]($container)->request('GET', '/meta'));
+        RuntimeDefaults::$retryDelays = [];
+        try {
+            self::assertSame(['fixture' => true], $factories[GitHubClient::class]($container)->request('GET', '/meta'));
+            self::assertSame([2_000_000], RuntimeDefaults::$retryDelays);
+        } finally {
+            RuntimeDefaults::$retryDelays = [];
+        }
         self::assertInstanceOf(Secure::class, $factories[Randomizer::class]()->engine);
         self::assertSame('UTC', $factories[DateTimeZone::class]($container)->getName());
         self::assertInstanceOf(SystemClock::class, $factories[SystemClock::class]($container));
