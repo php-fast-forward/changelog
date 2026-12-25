@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.7.2] - 2026-12-24
+## [0.7.2] - 2026-12-25
 
 ### Changed
 
@@ -22,11 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#103](https://github.com/php-fast-forward/changelog/pull/103), @dependabot[bot])
 
 - Update dependencies: `league/commonmark`, `rector/rector`, and `symplify/easy-coding-standard`. ([#111](https://github.com/php-fast-forward/changelog/pull/111), @dependabot[bot])
+- Update CI dependencies: `marocchino/sticky-pull-request-comment` to 4.0.2 and `stefanzweifel/git-auto-commit-action` to 7.3.1. ([#112](https://github.com/php-fast-forward/changelog/pull/112), @dependabot[bot])
 
 ### Fixed
 
 - Confirm a managed branch update after one stale read of its previous tip and report the expected and observed head when confirmation fails. ([#116](https://github.com/php-fast-forward/changelog/pull/116), [#113](https://github.com/php-fast-forward/changelog/issues/113))
 - Confirm version PR updates after one read of their previous fields and report sanitized field names without repeating a write or replacing competing edits. ([#115](https://github.com/php-fast-forward/changelog/pull/115), [#114](https://github.com/php-fast-forward/changelog/issues/114))
+- Provide a default-branch dispatch to recover a missing Dependabot fragment when the privileged PR event cannot start. Recovery verifies the exact PR head and signed bot metadata and leaves the contribution check required. ([#118](https://github.com/php-fast-forward/changelog/pull/118))
 
 ## [0.7.1] - 2026-11-16
 

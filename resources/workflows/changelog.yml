@@ -15,6 +15,15 @@ on:
     branches: [main]
 
   workflow_dispatch:
+    inputs:
+      dependabot-pull-request:
+        description: Dependabot PR number for fragment recovery (default branch only)
+        type: number
+        default: 0
+      dependabot-head-sha:
+        description: Exact Dependabot PR head SHA for fragment recovery
+        type: string
+        default: ''
 
 permissions: {}
 
@@ -30,6 +39,8 @@ jobs:
 
     with:
       base-branch: main
+      dependabot-pull-request: ${{ inputs.dependabot-pull-request || 0 }}
+      dependabot-head-sha: ${{ inputs.dependabot-head-sha || '' }}
       source: tags
       comment-mode: always
       prepare-release: true
