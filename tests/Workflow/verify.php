@@ -148,9 +148,10 @@ foreach ($feedback['jobs']['status']['steps'] as $step) {
     if (isset($step['run']) || isset($step['with']['script'])) {
         verifyWorkflow(
             in_array($step['name'], [
-                'Resolve Trusted Context And Immutable Comparison', 'Preserve The Contribution Gate Failure',
+                'Resolve Trusted Context And Immutable Comparison', 'Select Consumer Checkout',
+                'Preserve The Contribution Gate Failure',
             ], true),
-            'Only the trusted snapshot guard and gate-result step may execute inline code in the fork-data job.',
+            'Only the snapshot guard, trusted path selector and gate-result step may execute inline code in the fork-data job.',
         );
         ++$assertions;
     }
@@ -600,6 +601,29 @@ verifyWorkflow(
     'Authentication must preserve raw-token and built-in fallback without persisting credentials.',
 );
 $check = Yaml::parseFile($root . '/.github/workflows/changelog-check.yml');
+foreach ([$check['jobs']['changelog'], $feedback['jobs']['status'], $fragment] as $job) {
+    $selector = workflowStep($job, 'Select Consumer Checkout');
+    $checkout = workflowStep(
+        $job,
+        'pr-status' === $selector['env']['FF_OPERATION'] ? 'Check Out Consumer Data Without Executing It' : 'Check Out Consumer Data',
+    );
+    $order = array_flip(array_column($job['steps'], 'name'));
+    $runtimeStep = workflowStep($job, 'Check Out The Called Workflow Runtime');
+    verifyWorkflow(
+        'actions/github-script@v9.0.0' === $selector['uses']
+            && 'string' === $selector['with']['result-encoding']
+            && str_contains($selector['with']['script'], './.changelog-runtime/.github/scripts/pr-checkout.cjs')
+            && '${{ fromJSON(toJSON(job)).workflow_sha }}' === $runtimeStep['with']['ref']
+            && $order[$runtimeStep['name']] < $order[$selector['name']]
+            && $order[$selector['name']] < $order[$checkout['name']]
+            && 0 === $checkout['with']['fetch-depth']
+            && false === $checkout['with']['persist-credentials']
+            && false === $checkout['with']['sparse-checkout-cone-mode']
+            && '${{ steps.scope.outputs.result }}' === $checkout['with']['sparse-checkout'],
+        'The trusted selector must run before the consumer checkout and preserve full history without credentials.',
+    );
+    ++$assertions;
+}
 verifyWorkflow(
     ! isset($check['on']['workflow_call']['inputs']['app-client-id'])
         && ! isset($check['on']['workflow_call']['secrets']['app-private-key'])
@@ -1628,11 +1652,15 @@ $impactFixtures->mustRun();
 echo $impactFixtures->getOutput();
 $assertions += 9;
 
-$dispatchFixtures = new Process(['node', '--test', $root . '/tests/Workflow/dependabot-dispatch.test.cjs'], $root);
+$dispatchFixtures = new Process([
+    'node', '--test',
+    $root . '/tests/Workflow/dependabot-dispatch.test.cjs',
+    $root . '/tests/Workflow/pr-checkout.test.cjs',
+], $root);
 $dispatchFixtures->setTimeout(30);
 $dispatchFixtures->mustRun();
 echo $dispatchFixtures->getOutput();
-$assertions += 3;
+$assertions += 7;
 
 echo json_encode(['status' => 'passed', 'workflow_cases' => $assertions, 'network_requests' => 0,
     'publication' => false, 'consumer_installation' => false], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT) . PHP_EOL;
