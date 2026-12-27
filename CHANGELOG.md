@@ -35,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   ([#124](https://github.com/php-fast-forward/changelog/pull/124), @dependabot[bot])
 
+- Builds and refreshes this repository’s compiled CLI only for a verified managed version PR, preserving full source checks for ordinary contributions and explicitly qualifying the final signed release head before approval. ([#123](https://github.com/php-fast-forward/changelog/pull/123))
+
 ### Fixed
 
 - Exercise the actual automatic lifecycle job conditions in regression fixtures, including Dependabot fragment creation, read-only contribution checks, generated-head validation and approved publication routing. Distinguish local routing evidence from consumer Actions event-policy authorization. ([#105](https://github.com/php-fast-forward/changelog/pull/105))
@@ -44,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Generate Dependabot fragments when npm metadata reports the ecosystem as `npm_and_yarn`. ([#108](https://github.com/php-fast-forward/changelog/pull/108))
 - Convert Dependabot recovery PR numbers from REST dispatch strings into numeric reusable workflow inputs in the repository caller and distributed consumer example, so recovery reaches the verified fragment generator instead of failing before jobs start. ([#122](https://github.com/php-fast-forward/changelog/pull/122), [#117](https://github.com/php-fast-forward/changelog/issues/117))
 - Retry transient GitHub REST and explicit GraphQL reads with bounded attempts and server delays. ([#105](https://github.com/php-fast-forward/changelog/pull/105))
+- Reduce checkout time for ordinary pull request checks, feedback and Dependabot fragment creation in repositories with large unrelated files. ([#126](https://github.com/php-fast-forward/changelog/pull/126))
 
 ## [0.7.1] - 2026-11-16
 

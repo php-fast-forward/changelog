@@ -82,6 +82,20 @@ The existing signed output evidence binds all generated-file hashes. Publication
 verifies the allowed files and the complete approved head/merge tree. An extra
 ordinary autocommit is not a native generated release transaction.
 
+### Pull request checkout
+
+Check and Feedback keep the complete commit history and tags. With the default
+paths, a direct comparison between the supplied base and head can limit the
+working tree to `.changelog` and `CHANGELOG.md`. The selector uses the trusted
+workflow revision and the job token to read the [commit comparison](https://docs.github.com/en/rest/commits/commits#compare-two-commits).
+The same Git and PR validation still runs against the original SHAs.
+
+A full checkout remains the default for custom paths, generated outputs,
+managed version heads, divergent branches, unavailable comparisons, 300 or
+more changed files, removals, renames and edits to inherited notes or history.
+Dependabot reads the base with the same path restriction for the default layout
+and creates its fragment through the API. Version and Publish are unchanged.
+
 ### Lifecycle inputs
 
 The Lifecycle accepts its applicable shared rows above and these six optional inputs:

@@ -27,11 +27,13 @@ final readonly class VersionPullRequestInput
     /**
      * Captures the managed branch policy; its factory MUST validate Git refs and presentation limits.
      *
-     * @param string $baseBranch      Trusted release-line branch that supplies the fresh source base.
-     * @param string $managedBranch   Exclusive automation branch reserved for the generated version PR.
-     * @param string $automationActor Canonical GitHub Bot login required to own and sign generated commits.
-     * @param string $title           Single-line PR title or supported repository/version template; never publication authority.
-     * @param bool   $dryRun          Whether to return the proposed transaction without creating or updating remote content.
+     * @param string $baseBranch          Trusted release-line branch that supplies the fresh source base.
+     * @param string $managedBranch       Exclusive automation branch reserved for the generated version PR.
+     * @param string $automationActor     Canonical GitHub Bot login required to own and sign generated commits.
+     * @param string $title               Single-line PR title or supported repository/version template; never publication authority.
+     * @param ?int   $expectedPullRequest Optional existing PR identity; a bound refresh never creates a replacement.
+     * @param string $expectedHeadSha     Exact qualified head required with the bound PR before any mutation.
+     * @param bool   $dryRun              Whether to return the proposed transaction without creating or updating remote content.
      */
     public function __construct(
         public string $baseBranch = 'main',
@@ -39,5 +41,7 @@ final readonly class VersionPullRequestInput
         public string $automationActor = 'github-actions[bot]',
         public string $title = 'chore(release): {repository} v{current_version} → v{next_version}',
         public bool $dryRun = false,
+        public ?int $expectedPullRequest = null,
+        public string $expectedHeadSha = '',
     ) {}
 }

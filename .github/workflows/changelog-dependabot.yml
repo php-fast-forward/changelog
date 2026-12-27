@@ -247,6 +247,20 @@ jobs:
           base-branch: ${{ inputs.dispatch-base-branch }}
           read-dependabot-alerts: ${{ inputs.security-alert-numbers != '' && inputs.security-alert-numbers != '[]' }}
 
+      - name: Select Consumer Checkout
+        id: scope
+        uses: actions/github-script@v9.0.0
+        env:
+          FF_OPERATION: dependabot
+          FF_REPOSITORY: ${{ inputs.repository || github.repository }}
+          FF_FRAGMENT_DIRECTORY: ${{ inputs.fragment-directory }}
+          FF_CHANGELOG_FILE: ${{ inputs.changelog-file }}
+        with:
+          result-encoding: string
+          script: |
+            const { checkoutPaths } = require('./.changelog-runtime/.github/scripts/pr-checkout.cjs');
+            return await checkoutPaths({ github, context });
+
       - name: Check Out Consumer Data
         uses: actions/checkout@v7.0.1
         with:
@@ -255,6 +269,8 @@ jobs:
           token: ${{ steps.auth.outputs.token }}
           path: project
           fetch-depth: 0
+          sparse-checkout: ${{ steps.scope.outputs.result }}
+          sparse-checkout-cone-mode: false
           persist-credentials: false
 
       - name: Collect Verified Dependabot Metadata

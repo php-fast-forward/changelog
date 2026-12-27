@@ -148,9 +148,10 @@ foreach ($feedback['jobs']['status']['steps'] as $step) {
     if (isset($step['run']) || isset($step['with']['script'])) {
         verifyWorkflow(
             in_array($step['name'], [
-                'Resolve Trusted Context And Immutable Comparison', 'Preserve The Contribution Gate Failure',
+                'Resolve Trusted Context And Immutable Comparison', 'Select Consumer Checkout',
+                'Preserve The Contribution Gate Failure',
             ], true),
-            'Only the trusted snapshot guard and gate-result step may execute inline code in the fork-data job.',
+            'Only the snapshot guard, trusted path selector and gate-result step may execute inline code in the fork-data job.',
         );
         ++$assertions;
     }
@@ -260,16 +261,23 @@ verifyWorkflow(
 );
 $repositoryCheck = $repository['jobs']['check'];
 $repositoryLifecycle = $repository['jobs']['changelog'];
-$nativeVersion = workflowStep($repository['jobs']['version'], 'Prepare the version with the qualified executable');
+$nativeVersion = workflowStep($repository['jobs']['version'], 'Prepare the signed version PR without compiling');
 verifyWorkflow(
     '${{ jobs.compiled.outputs.artifact }}' === $repositoryCi['on']['workflow_call']['outputs']['artifact']['value']
-        && '${{ needs.phar-build.outputs.artifact }}' === $repositoryCi['jobs']['compiled']['outputs']['artifact']
-        && './.github/actions/version' === $nativeVersion['uses']
-        && '${{ github.sha }}' === $nativeVersion['with']['base-ref']
-        && '["dist/changelog"]' === $nativeVersion['with']['generated-files']
-        && '${{ needs.version.outputs.head-sha }}' === $repository['jobs']['feedback']['with']['head-sha']
+        && '${{ needs.candidate.outputs.artifact }}' === $repositoryCi['jobs']['compiled']['outputs']['artifact']
+        && str_contains($nativeVersion['run'], 'php bin/changelog github version')
+        && str_contains($nativeVersion['run'], '--generated-files=')
+        && str_contains($nativeVersion['if'], "steps.existing.outputs.reused != 'true'")
+        && str_contains($repository['jobs']['version']['outputs']['head-sha'], 'steps.existing.outputs.head-sha')
+        && str_contains(
+            workflowStep($repository['jobs']['refresh-version'], 'Refresh the same signed version transaction')['run'],
+            '--pull-request="$FF_PR" --expected-head-sha="$FF_HEAD"',
+        )
+        && 'version' === $repository['jobs']['qualify-version']['needs']
+        && ['version', 'qualify-version'] === $repository['jobs']['refresh-version']['needs']
+        && '${{ needs.refresh-version.outputs.head-sha }}' === $repository['jobs']['feedback']['with']['head-sha']
         && '${{ github.sha }}' === $repository['jobs']['feedback']['with']['base-sha'],
-    'Main must bind qualified artifact identity, immutable source base, native version output and exact-head feedback.',
+    'Only a signed managed PR may enter qualification; the native writer retains generated-file ownership and final-head feedback.',
 );
 ++$assertions;
 verifyWorkflow(
@@ -345,8 +353,8 @@ foreach ([
     ++$assertions;
 }
 verifyWorkflow(
-    14 === count(glob($root . '/.github/workflows/*.yml')),
-    'The seven public contracts and seven repository workflows, including the guarded PHAR refresh, must remain distinct.',
+    13 === count(glob($root . '/.github/workflows/*.yml')),
+    'The seven public contracts and six repository workflows must remain distinct.',
 );
 $assertions += 6;
 
@@ -600,6 +608,29 @@ verifyWorkflow(
     'Authentication must preserve raw-token and built-in fallback without persisting credentials.',
 );
 $check = Yaml::parseFile($root . '/.github/workflows/changelog-check.yml');
+foreach ([$check['jobs']['changelog'], $feedback['jobs']['status'], $fragment] as $job) {
+    $selector = workflowStep($job, 'Select Consumer Checkout');
+    $checkout = workflowStep(
+        $job,
+        'pr-status' === $selector['env']['FF_OPERATION'] ? 'Check Out Consumer Data Without Executing It' : 'Check Out Consumer Data',
+    );
+    $order = array_flip(array_column($job['steps'], 'name'));
+    $runtimeStep = workflowStep($job, 'Check Out The Called Workflow Runtime');
+    verifyWorkflow(
+        'actions/github-script@v9.0.0' === $selector['uses']
+            && 'string' === $selector['with']['result-encoding']
+            && str_contains($selector['with']['script'], './.changelog-runtime/.github/scripts/pr-checkout.cjs')
+            && '${{ fromJSON(toJSON(job)).workflow_sha }}' === $runtimeStep['with']['ref']
+            && $order[$runtimeStep['name']] < $order[$selector['name']]
+            && $order[$selector['name']] < $order[$checkout['name']]
+            && 0 === $checkout['with']['fetch-depth']
+            && false === $checkout['with']['persist-credentials']
+            && false === $checkout['with']['sparse-checkout-cone-mode']
+            && '${{ steps.scope.outputs.result }}' === $checkout['with']['sparse-checkout'],
+        'The trusted selector must run before the consumer checkout and preserve full history without credentials.',
+    );
+    ++$assertions;
+}
 verifyWorkflow(
     ! isset($check['on']['workflow_call']['inputs']['app-client-id'])
         && ! isset($check['on']['workflow_call']['secrets']['app-private-key'])
@@ -759,38 +790,76 @@ try {
         ++$assertions;
     }
 
-    $refresh = Yaml::parseFile($root . '/.github/workflows/repository-phar-refresh.yml')['jobs']['refresh'];
-    $locateRefresh = workflowStep($refresh, 'Locate the still-open source pull request');
+    verifyWorkflow(
+        !is_file($root . '/.github/workflows/repository-phar-refresh.yml'),
+        'Ordinary source PRs must never receive an unsigned compiled-executable autocommit.',
+    );
+    $proof = $repositoryCi['jobs']['version-proof'];
+    verifyWorkflow(
+        str_contains($proof['if'], "inputs.version-pr > 0")
+            && "needs.version-proof.outputs.verified == 'true'" === $repositoryCi['jobs']['phar-build']['if']
+            && str_contains($proof['steps'][4]['run'], 'composer install --working-dir=runtime')
+            && str_contains($proof['steps'][5]['run'], '.kind == "managed-version"')
+            && str_contains($proof['steps'][5]['run'], '.status == "valid"')
+            && '${{ inputs.version-base || github.event.pull_request.base.sha }}' === $proof['steps'][1]['with']['ref']
+            && '${{ inputs.version-head || github.event.pull_request.head.sha }}' === $proof['steps'][2]['with']['ref'],
+        'Compilation requires a native exact-head signed ownership proof executed from the trusted source base.',
+    );
+    ++$assertions;
     $filesystem->dumpFile($directory . '/daemon-mock', <<<'BASH'
         gh() {
-          [[ "$1" == api ]] || return 71
           case "$2" in
-            repos/fixture/consumer/commits/*/pulls) printf '%s\n' "$FF_REFRESH_PRS" ;;
-            repos/fixture/consumer/branches/*) printf '%s\n' "$FF_REFRESH_PROTECTED" ;;
-            *) return 72 ;;
+            */git/ref/heads/main) printf '%s\n' "$FF_CURRENT_BASE" ;;
+            */pulls/17) printf '%s\n' "$FF_SNAPSHOT_JSON" ;;
+            *) return 71 ;;
           esac
         }
         BASH);
-    foreach (['valid', 'closed', 'stale-head', 'fork', 'other-base', 'main', 'managed', 'protected'] as $case) {
-        $branch = match ($case) {
-            'main' => 'main',
-            'managed' => 'changelog/version',
-            default => 'codex/runtime-change',
-        };
+    foreach ([
+        'valid',
+        'manual-main-qualified',
+        'closed',
+        'fork',
+        'other-branch',
+        'stale-base',
+        'stale-head',
+        'dispatch-moved',
+        'new-main',
+    ] as $case) {
         $head = str_repeat('a', 40);
-        $pr = ['state' => 'closed' === $case ? 'closed' : 'open',
-            'base' => ['ref' => in_array($case, ['other-base', 'main'], true) ? 'other-line' : 'main'],
-            'head' => ['sha' => 'stale-head' === $case ? str_repeat('b', 40) : $head,
-                'ref' => $branch, 'repo' => ['full_name' => 'fork' === $case ? 'other/consumer' : 'fixture/consumer']]];
-        $output = workflowGuard("set -e\n" . $locateRefresh['run'], $directory, [
-            'GH_REPO' => 'fixture/consumer', 'SOURCE_SHA' => $head, 'SOURCE_BRANCH' => $branch,
-            'FF_REFRESH_PRS' => json_encode([$pr], JSON_THROW_ON_ERROR),
-            'FF_REFRESH_PROTECTED' => 'protected' === $case ? 'true' : 'false',
-        ], 'protected' === $case ? 1 : 0);
-        verifyWorkflow(
-            'valid' === $case ? 'branch=codex/runtime-change' === trim($output) : '' === $output,
-            'The PHAR writer must select only one still-open, current, unprotected source PR targeting main: ' . $case,
-        );
+        $base = str_repeat('b', 40);
+        $snapshot = ['state' => 'closed' === $case ? 'closed' : 'open',
+            'base' => ['ref' => 'main', 'sha' => 'stale-base' === $case ? $head : $base],
+            'head' => ['ref' => 'other-branch' === $case ? 'feature' : 'changelog/version',
+                'sha' => 'stale-head' === $case ? $base : $head,
+                'repo' => ['full_name' => 'fork' === $case ? 'other/repo' : 'fixture/consumer']]];
+        workflowGuard($proof['steps'][0]['run'], $directory, [
+            'FF_PR' => '17', 'FF_HEAD' => $head, 'FF_BASE' => $base,
+            'FF_EVENT' => 'workflow_dispatch', 'FF_REF' => 'manual-main-qualified' === $case ? 'refs/heads/main' : 'refs/heads/changelog/version',
+            'FF_RUN_HEAD' => 'manual-main-qualified' === $case || 'dispatch-moved' === $case ? $base : $head,
+            'GH_REPO' => 'fixture/consumer', 'FF_CURRENT_BASE' => 'new-main' === $case ? $head : $base,
+            'FF_SNAPSHOT_JSON' => json_encode($snapshot, JSON_THROW_ON_ERROR),
+        ], in_array($case, ['valid', 'manual-main-qualified'], true) ? 0 : 1);
+        ++$assertions;
+    }
+    $filesystem->dumpFile($directory . '/daemon-mock', <<<'BASH'
+        php() { printf '%s\n' "$FF_PROOF_JSON"; }
+        BASH);
+    $proofStep = $proof['steps'][5];
+    foreach (['valid', 'invalid', 'obsolete', 'ordinary', 'stale-head', 'stale-base'] as $case) {
+        $head = str_repeat('a', 40);
+        $base = str_repeat('b', 40);
+        $result = ['status' => in_array($case, ['invalid', 'obsolete'], true) ? $case : 'valid',
+            'kind' => 'ordinary' === $case ? 'ordinary' : 'managed-version',
+            'head_sha' => 'stale-head' === $case ? str_repeat('c', 40) : $head,
+            'base_sha' => 'stale-base' === $case ? str_repeat('c', 40) : $base];
+        $output = workflowGuard($proofStep['run'], $directory, [
+            'FF_PR' => '17', 'FF_HEAD' => $head, 'FF_BASE' => $base,
+            'FF_REPOSITORY' => 'fixture/consumer', 'FF_ACTOR' => 'github-actions[bot]',
+            'RUNNER_TEMP' => $directory, 'FF_PROOF_JSON' => json_encode($result, JSON_THROW_ON_ERROR),
+        ], 'valid' === $case ? 0 : 1);
+        verifyWorkflow('valid' === $case ? 'verified=true' === trim($output) : '' === $output,
+            'Only native valid managed proof for the exact base/head may permit compilation: ' . $case);
         ++$assertions;
     }
     $filesystem->remove($directory . '/daemon-mock');
@@ -806,6 +875,77 @@ try {
       (template, ...values) => template.replace(/\{(\d+)\}/g, (_, index) => String(values[Number(index)])),
     ));
     JS_WRAP;
+    $reuse = workflowStep($repository['jobs']['version'], 'Reuse the exact signed version on the same source base');
+    $filesystem->dumpFile($directory . '/daemon-mock', <<<'BASH'
+        gh() { printf '%s\n' "$FF_EXISTING_PRS"; }
+        git() {
+          printf 'git %s\n' "$*" >> "$FF_REUSE_OPERATIONS"
+          case "$1" in
+            fetch) return 0 ;;
+            log) printf 'Changelog-Base: %s\n' "$FF_EXISTING_BASE" ;;
+            worktree) return 0 ;;
+            *) return 71 ;;
+          esac
+        }
+        php() {
+          [[ "$1 $2 $3" == 'bin/changelog github pr-status' ]] || return 72
+          printf 'proof\n' >> "$FF_REUSE_OPERATIONS"
+          printf '%s\n' "$FF_EXISTING_PROOF"
+        }
+        BASH);
+    foreach (['absent', 'bootstrap', 'refreshed', 'new-base', 'unowned', 'obsolete', 'duplicate', 'fork'] as $case) {
+        $head = str_repeat('a', 40);
+        $base = str_repeat('b', 40);
+        $pr = ['number' => 17, 'state' => 'open', 'base' => ['ref' => 'main'],
+            'head' => ['ref' => 'changelog/version', 'sha' => $head,
+                'repo' => ['full_name' => 'fork' === $case ? 'other/repo' : 'fixture/consumer']]];
+        $proofResult = ['status' => 'obsolete' === $case ? 'obsolete' : 'valid',
+            'kind' => 'unowned' === $case ? 'ordinary' : 'managed-version', 'head_sha' => $head, 'base_sha' => $base];
+        $operations = $directory . '/reuse-' . $case;
+        $output = workflowGuard($reuse['run'], $directory, [
+            'FF_REPOSITORY' => 'fixture/consumer', 'FF_BASE' => $base, 'FF_ACTOR' => 'github-actions[bot]',
+            'RUNNER_TEMP' => $directory, 'FF_REUSE_OPERATIONS' => $operations,
+            'FF_EXISTING_BASE' => 'new-base' === $case ? str_repeat('c', 40) : $base,
+            'FF_EXISTING_PRS' => json_encode(
+                'absent' === $case ? [] : ('duplicate' === $case ? [$pr, $pr] : [$pr]),
+                JSON_THROW_ON_ERROR,
+            ),
+            'FF_EXISTING_PROOF' => json_encode($proofResult, JSON_THROW_ON_ERROR),
+        ], in_array($case, ['unowned', 'obsolete', 'duplicate', 'fork'], true) ? 1 : 0);
+        $reused = in_array($case, ['bootstrap', 'refreshed'], true);
+        verifyWorkflow($reused ? str_contains($output, "pull-request=17\nhead-sha=$head\nreused=true") : '' === $output,
+            'A retry reuses the exact native-owned head on the same base without a version write: ' . $case);
+        verifyWorkflow(!is_file($operations) || !str_contains(file_get_contents($operations), 'push'),
+            'Bootstrap inspection must never mutate the managed ref.');
+        $assertions += 2;
+    }
+    $filesystem->remove($directory . '/daemon-mock');
+    foreach (['true' => false, 'false' => true] as $reused => $prepareExpected) {
+        $evaluated = workflowScriptGuard($feedbackConditionGuard, $directory, [
+            'FF_FEEDBACK_CONTEXT' => json_encode(['steps' => [
+                'base' => ['outputs' => ['current' => 'true']], 'existing' => ['outputs' => ['reused' => $reused]],
+            ]], JSON_THROW_ON_ERROR),
+            'FF_FEEDBACK_CONDITION' => $nativeVersion['if'],
+        ], [], 0);
+        verifyWorkflow(['eligible' => $prepareExpected] === $evaluated['outputs'],
+            'A verified existing version head must bypass bootstrap writing on retry.');
+        ++$assertions;
+    }
+    verifyWorkflow(1 === preg_match('/\$\{\{ (inputs\.version-pr.*?) \}\}$/',
+        $repositoryCi['concurrency']['group'], $phaseMatch),
+        'Reusable qualification must have its own phase in the concurrency group.');
+    foreach ([[0, 100, 'source'], [17, 100, 'version-100'], [17, 101, 'version-101']] as [$number, $run, $phase]) {
+        $evaluated = workflowScriptGuard($feedbackConditionGuard, $directory, [
+            'FF_FEEDBACK_CONTEXT' => json_encode([
+                'inputs' => ['version-pr' => $number], 'github' => ['run_id' => $run]],
+                JSON_THROW_ON_ERROR,
+            ),
+            'FF_FEEDBACK_CONDITION' => '(' . $phaseMatch[1] . ') == ' . json_encode($phase, JSON_THROW_ON_ERROR),
+        ], [], 0);
+        verifyWorkflow(['eligible' => true] === $evaluated['outputs'],
+            'A later source run must not cancel a qualifier from another parent run.');
+        ++$assertions;
+    }
     // Execute actual lifecycle selectors: successful service tests cannot detect a disabled event route.
     $lifecycleSnapshot = [
         'cancelled' => false,
@@ -925,7 +1065,7 @@ try {
             && ['contents' => 'read'] === $actionWorkflow['permissions']
             && '${{ github.event.pull_request.head.sha }}' === $composite['steps'][0]['with']['ref']
             && false === $composite['steps'][0]['with']['persist-credentials']
-            && '${{ github.event.pull_request.head.sha || github.sha }}' === $repositoryCi['jobs']['phar-build']['steps'][0]['with']['ref']
+            && '${{ inputs.version-head || github.event.pull_request.head.sha || github.sha }}' === $repositoryCi['jobs']['phar-build']['steps'][0]['with']['ref']
             && !isset($composite['needs'])
             && 0 === count(
                 array_filter($composite['steps'], static fn(array $step): bool => str_starts_with(
@@ -942,38 +1082,95 @@ try {
         );
         ++$assertions;
     }
-    $parity = workflowStep($repositoryCi['jobs']['compiled'], 'Require The Refreshed Commit To Pass Before Merge');
-    foreach ([[
-        'pull_request', 'true', true],
-        ['pull_request', 'false', false],
-        ['push', 'true', false],
-        ['workflow_dispatch', 'true', false],
-    ] as [$event, $stale, $blocked]) {
-        $evaluated = workflowScriptGuard($feedbackConditionGuard, $directory, [
-            'FF_FEEDBACK_CONTEXT' => json_encode([
-                'github' => ['event_name' => $event], 'needs' => ['phar-build' => ['outputs' => ['stale' => $stale]]]],
-                JSON_THROW_ON_ERROR,
+    $parity = workflowStep($repositoryCi['jobs']['compiled'], 'Require Exact Final Head Parity');
+    verifyWorkflow(
+        str_contains($parity['if'], "github.event.pull_request.head.ref == 'changelog/version'")
+            && str_contains($parity['if'], "github.ref == 'refs/heads/changelog/version'")
+            && str_contains($parity['run'], 'cmp ')
+            && str_contains(
+                workflowStep($repository['jobs']['refresh-version'], 'Qualify the exact final head explicitly')['run'],
+                'gh workflow run repository-ci.yml --ref changelog/version',
             ),
-            'FF_FEEDBACK_CONDITION' => $parity['if'],
+        'The final native head requires a real explicitly dispatched CI run and exact compiled parity.',
+    );
+    $versionSelectors = [
+        'packaging' => $repositoryCi['jobs']['packaging']['steps'][0]['env']['FF_VERSION'],
+        'compiled' => $repositoryCi['jobs']['compiled']['steps'][0]['env']['VERSION_PR'],
+    ];
+    $paritySelectors = array_filter(
+        $repositoryCi['jobs']['compiled']['steps'],
+        static fn(array $step): bool => isset($step['if']),
+    );
+    verifyWorkflow(
+        3 === count($paritySelectors),
+        'The final-head checkout, download and comparison must each retain a parity selector.',
+    );
+    ++$assertions;
+    foreach ([
+        ['push', 'main', '', 0, 'fixture/consumer', false, false],
+        ['push', 'main', '', 17, 'fixture/consumer', true, false],
+        ['workflow_dispatch', 'main', '', 0, 'fixture/consumer', false, false],
+        ['workflow_dispatch', 'main', '', 17, 'fixture/consumer', true, false],
+        ['workflow_dispatch', 'changelog/version', '', 17, 'fixture/consumer', true, true],
+        ['pull_request', 'pull/17/merge', 'changelog/version', 0, 'fixture/consumer', true, true],
+        ['pull_request', 'pull/17/merge', 'changelog/version', 0, 'fork/consumer', false, false],
+        ['pull_request', 'pull/17/merge', 'feature', 0, 'fixture/consumer', false, false],
+    ] as [$event, $ref, $branch, $number, $headRepository, $versionExpected, $parityExpected]) {
+        $context = json_encode([
+            'github' => ['event_name' => $event, 'ref' => 'refs/heads/' . $ref,
+                'repository' => 'fixture/consumer',
+                'event' => ['pull_request' => ['number' => 17,
+                    'head' => ['ref' => $branch, 'repo' => ['full_name' => $headRepository]]]]],
+            'inputs' => ['version-pr' => $number],
+        ], JSON_THROW_ON_ERROR);
+        foreach ($versionSelectors as $name => $selector) {
+            $evaluated = workflowScriptGuard($feedbackConditionGuard, $directory, [
+                'FF_FEEDBACK_CONTEXT' => $context,
+                'FF_FEEDBACK_CONDITION' => '(' . trim(substr($selector, 3, -2)) . ') > 0',
+            ], [], 0);
+            verifyWorkflow(['eligible' => $versionExpected] === $evaluated['outputs'],
+                'Only an explicit managed operation or same-repository managed PR requires a candidate: ' . $name);
+            ++$assertions;
+        }
+        $evaluated = workflowScriptGuard($feedbackConditionGuard, $directory, [
+            'FF_FEEDBACK_CONTEXT' => $context,
+            'FF_FEEDBACK_CONDITION' => $repositoryCi['jobs']['version-proof']['if'],
         ], [], 0);
-        verifyWorkflow([
-            'eligible' => $blocked] === $evaluated['outputs'],
-            'A green Action smoke cannot qualify different tracked bytes: PR parity must reject a stale executable at that same head.',
-        );
+        verifyWorkflow(['eligible' => $versionExpected] === $evaluated['outputs'],
+            'The candidate consumers and native proof must select the same repository-scoped managed operation.');
         ++$assertions;
+        foreach ($paritySelectors as $selector) {
+            $evaluated = workflowScriptGuard($feedbackConditionGuard, $directory, [
+                'FF_FEEDBACK_CONTEXT' => $context,
+                'FF_FEEDBACK_CONDITION' => $selector['if'],
+            ], [], 0);
+            verifyWorkflow(['eligible' => $parityExpected] === $evaluated['outputs'],
+                'Parity checkout, download and comparison require a final managed head from this repository.');
+            ++$assertions;
+        }
     }
-    workflowGuard($parity['run'], $directory, [], 1);
     $qualification = workflowStep(
         $repositoryCi['jobs']['compiled'],
         'Require Successful Source And Artifact Qualification',
     );
-    $qualified = ['BUILD' => 'success', 'RUNTIME' => 'success', 'PACKAGING' => 'success',
+    $qualified = ['MANAGED_DISPATCH' => 'false', 'CANDIDATE' => 'success', 'RUNTIME' => 'success', 'PACKAGING' => 'success',
         'COMPONENTS' => 'success', 'TESTS' => 'success', 'WINDOWS' => 'success'];
-    workflowGuard($qualification['run'], $directory, $qualified, 0);
-    foreach (array_keys($qualified) as $gate) {
-        workflowGuard($qualification['run'], $directory, [...$qualified, $gate => 'failure'], 1);
+    workflowGuard($qualification['run'], $directory, [...$qualified, 'VERSION_PR' => '1', 'HEAD_BRANCH' => ''], 0);
+    foreach (array_diff(array_keys($qualified), ['MANAGED_DISPATCH']) as $gate) {
+        workflowGuard($qualification['run'], $directory,
+            [...$qualified, 'VERSION_PR' => '1', 'HEAD_BRANCH' => '', $gate => 'failure'], 1);
         ++$assertions;
     }
+    workflowGuard($qualification['run'], $directory,
+        [...$qualified, 'CANDIDATE' => 'skipped', 'RUNTIME' => 'skipped', 'VERSION_PR' => '0', 'HEAD_BRANCH' => 'feature'], 0);
+    workflowGuard($qualification['run'], $directory,
+        [...$qualified, 'CANDIDATE' => 'skipped', 'RUNTIME' => 'skipped', 'VERSION_PR' => '17', 'HEAD_BRANCH' => 'changelog/version'], 1);
+    workflowGuard($qualification['run'], $directory,
+        [...$qualified, 'MANAGED_DISPATCH' => 'true', 'VERSION_PR' => '0',
+            'CANDIDATE' => 'skipped', 'RUNTIME' => 'skipped'], 1);
+    workflowGuard($qualification['run'], $directory,
+        [...$qualified, 'MANAGED_DISPATCH' => 'true', 'VERSION_PR' => '17'], 0);
+    $assertions += 2;
     foreach (['valid', 'invalid', 'obsolete', ''] as $status) {
         foreach (['always', 'on-failure', 'never'] as $mode) {
             foreach ([false, true] as $cancelled) {
@@ -1568,7 +1765,7 @@ foreach ([$repositoryCi, $repositoryDocumentation] as $workflow) {
 }
 foreach (['packaging', 'component-compatibility', 'tests'] as $jobName) {
     $job = $repositoryCi['jobs'][$jobName];
-    $expectedNeeds = 'packaging' === $jobName ? ['impact', 'phar-build'] : 'impact';
+    $expectedNeeds = 'packaging' === $jobName ? ['impact', 'candidate'] : 'impact';
     verifyWorkflow(
         $expectedNeeds === $job['needs'] && '${{ always() && !cancelled() }}' === $job['if']
             && str_contains($job['steps'][0]['run'], 'exit 1')
@@ -1628,11 +1825,15 @@ $impactFixtures->mustRun();
 echo $impactFixtures->getOutput();
 $assertions += 9;
 
-$dispatchFixtures = new Process(['node', '--test', $root . '/tests/Workflow/dependabot-dispatch.test.cjs'], $root);
+$dispatchFixtures = new Process([
+    'node', '--test',
+    $root . '/tests/Workflow/dependabot-dispatch.test.cjs',
+    $root . '/tests/Workflow/pr-checkout.test.cjs',
+], $root);
 $dispatchFixtures->setTimeout(30);
 $dispatchFixtures->mustRun();
 echo $dispatchFixtures->getOutput();
-$assertions += 3;
+$assertions += 7;
 
 echo json_encode(['status' => 'passed', 'workflow_cases' => $assertions, 'network_requests' => 0,
     'publication' => false, 'consumer_installation' => false], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT) . PHP_EOL;

@@ -101,7 +101,6 @@ final class GeneratedReleaseTest extends TestCase
             $commit('contribution');
             $base = trim($git(['rev-parse','HEAD']));
             $newBytes = "new\0binary\xff";
-            file_put_contents($root . '/dist/tool', $newBytes);
             $state = ['head' => null, 'pr' => null, 'writes' => [], 'manual' => false];
             $actor = ['login' => 'github-actions[bot]', 'type' => 'Bot', 'id' => 101];
             $repo = ['id' => 1, 'node_id' => 'R_fixture', 'full_name' => 'fixture/repo'];
@@ -317,6 +316,9 @@ final class GeneratedReleaseTest extends TestCase
                     '/git/refs',
                 )) {
                     $state['head'] = $body['sha'];
+                    if (null !== $state['pr']) {
+                        $state['pr']['head']['sha'] = $state['head'];
+                    }
                     $answer = ['object' => ['type' => 'commit','sha' => $state['head']]];
                     $status = 201;
                 } elseif ($method === 'PATCH' && str_contains(
@@ -324,6 +326,9 @@ final class GeneratedReleaseTest extends TestCase
                     '/git/refs/',
                 )) {
                     $state['head'] = $body['sha'];
+                    if (null !== $state['pr']) {
+                        $state['pr']['head']['sha'] = $state['head'];
+                    }
                     $answer = ['object' => ['type' => 'commit','sha' => $state['head']]];
                 } elseif ($method === 'POST' && str_ends_with(
                     $path,
@@ -339,6 +344,9 @@ final class GeneratedReleaseTest extends TestCase
                     $answer = $state['pr'] === null ? [] : [
                         $state['pr'],
                     ];
+                } elseif ($method === 'PATCH' && str_ends_with($path, '/pulls/7')) {
+                    $state['pr'] = array_replace($state['pr'], $body);
+                    $answer = $state['pr'];
                 } elseif ($method === 'GET' && str_ends_with(
                     $path,
                     '/pulls/7',
@@ -385,7 +393,18 @@ final class GeneratedReleaseTest extends TestCase
                     ),
                 );
             }
+            $bootstrapHead = $state['head'];
+            self::assertSame("old\0binary", $git(['show', $bootstrapHead . ':dist/tool']));
+            file_put_contents($root . '/dist/tool', $newBytes);
+            $refreshed = $service->synchronize($options, new VersionPullRequestInput(
+                expectedPullRequest: 7,
+                expectedHeadSha: $result->headSha,
+            ));
+            self::assertSame('updated', $refreshed->status, json_encode(get_object_vars($refreshed)));
+            self::assertSame($result->prNumber, $refreshed->prNumber);
+            self::assertNotSame($result->planId, $refreshed->planId);
             $head = $state['head'];
+            self::assertSame($bootstrapHead, trim($git(['rev-parse', $head . '^'])));
             $published = $container->get(
                 \FastForward\Changelog\Validator\PublicationEvidenceValidatorInterface::class,
             )->validate(
@@ -545,9 +564,9 @@ final class GeneratedReleaseTest extends TestCase
             self::assertSame('created', $result->status);
             self::assertSame('unchanged', $second->status);
             self::assertSame('0.1.1', $published->version);
-            self::assertCount(5, $writes);
+            self::assertCount(9, $writes);
             self::assertSame($newBytes, $git(['show', $head . ':dist/tool']));
-            self::assertSame(1, (int) trim($git(['rev-list', '--count', $base . '..' . $head])));
+            self::assertSame(2, (int) trim($git(['rev-list', '--count', $base . '..' . $head])));
         } finally {
             $filesystem = new Filesystem();
             $filesystem->chmod($root, 0700, 0000, true);

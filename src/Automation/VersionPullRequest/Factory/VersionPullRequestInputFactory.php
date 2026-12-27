@@ -26,11 +26,13 @@ final readonly class VersionPullRequestInputFactory implements VersionPullReques
      *
      * Literal titles retain the 256-byte bound; repository/version templates may use 1024 bytes before resolution.
      *
-     * @param  string                      $baseBranch      Trusted release-line branch that supplies the fresh source base.
-     * @param  string                      $managedBranch   Exclusive automation branch reserved for the generated version PR.
-     * @param  string                      $automationActor Canonical GitHub Bot login required to own and sign generated commits.
-     * @param  string                      $title           Single-line PR title or supported repository/version template; never publication authority.
-     * @param  bool                        $dryRun          Whether to return the proposed transaction without creating or updating remote content.
+     * @param  string                      $baseBranch          Trusted release-line branch that supplies the fresh source base.
+     * @param  string                      $managedBranch       Exclusive automation branch reserved for the generated version PR.
+     * @param  string                      $automationActor     Canonical GitHub Bot login required to own and sign generated commits.
+     * @param  string                      $title               Single-line PR title or supported repository/version template; never publication authority.
+     * @param  bool                        $dryRun              Whether to return the proposed transaction without creating or updating remote content.
+     * @param  ?int                        $expectedPullRequest Optional positive existing PR identity, paired with its qualified head.
+     * @param  string                      $expectedHeadSha     Exact qualified head; empty only for the ordinary create/update operation.
      * @return VersionPullRequestInput     Validated immutable branch, Bot, title and preview settings.
      * @throws VersionPullRequestException When branch, Bot identity or bounded single-line title settings are invalid.
      */
@@ -40,7 +42,16 @@ final readonly class VersionPullRequestInputFactory implements VersionPullReques
         string $automationActor = 'github-actions[bot]',
         string $title = 'chore(release): {repository} v{current_version} → v{next_version}',
         bool $dryRun = false,
+        ?int $expectedPullRequest = null,
+        string $expectedHeadSha = '',
     ): VersionPullRequestInput {
+        if ((null === $expectedPullRequest && '' !== $expectedHeadSha)
+            || (null !== $expectedPullRequest && ($expectedPullRequest < 1
+                || ! \FastForward\Changelog\Automation\Policy\GitHubEvidence::sha($expectedHeadSha)))) {
+            throw new VersionPullRequestException(
+                'Bound version refresh requires a positive PR number and its exact qualified head SHA.',
+            );
+        }
         $template = str_contains($title, '{repository}') || str_contains($title, '{repository_name}')
             || str_contains($title, '{current_version}')
             || str_contains($title, '{next_version}');
@@ -55,7 +66,15 @@ final readonly class VersionPullRequestInputFactory implements VersionPullReques
             );
         }
 
-        return new VersionPullRequestInput($baseBranch, $managedBranch, $automationActor, $title, $dryRun);
+        return new VersionPullRequestInput(
+            $baseBranch,
+            $managedBranch,
+            $automationActor,
+            $title,
+            $dryRun,
+            $expectedPullRequest,
+            $expectedHeadSha,
+        );
     }
 
     /**
