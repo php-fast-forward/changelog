@@ -644,6 +644,22 @@ $publicationHistory = workflowStep($publicationJob, 'Verify Local Publication Hi
 $publicationFull = workflowStep($publicationJob, 'Check Out Complete Consumer Data');
 $publish = workflowStep($publicationJob, 'Run The Shared Publish Action');
 verifyWorkflow(
+    14 === $publicationInputs['timeout-minutes'] && 1 === $publicationHistory['timeout-minutes']
+        && 15 === $publicationFull['timeout-minutes']
+        && ! ($publicationInputs['continue-on-error'] ?? false)
+        && ! ($publicationHistory['continue-on-error'] ?? false)
+        && ! ($publicationFull['continue-on-error'] ?? false)
+        && $publicationJob['timeout-minutes'] === (
+            "\${{ inputs.source == 'tags' && inputs.base-ref == 'HEAD'"
+            . " && inputs.template == 'keep-a-changelog' && inputs.generated-files == '[]'"
+            . " && inputs.working-directory == '.' && inputs.fragment-directory == '.changelog'"
+            . " && inputs.changelog-file == 'CHANGELOG.md'"
+            . ' && (inputs.repository || github.repository) == github.repository && 30 || 15 }}'
+        ),
+    'Only candidates for two checkouts can reserve another 15 minutes. Step timeouts must still fail the job.',
+);
+++$assertions;
+verifyWorkflow(
     $publicationJob['steps'][0] === $publicationScope
         && 'scope' === $publicationScope['id'] && 'bash' === $publicationScope['shell']
         && ! str_contains(json_encode($publicationScope), 'token')

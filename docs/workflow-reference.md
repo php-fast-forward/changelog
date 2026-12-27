@@ -116,6 +116,15 @@ merge commit. Signed head, complete tree, ancestry and origin checks
 still run before publication. Generated outputs, including a PHAR, and
 custom paths or templates always use a full checkout.
 
+GitHub sets the job deadline before checkout selection. The usual limit
+is 15 minutes. A candidate for filtered checkout gets up to 30 minutes,
+including at most 14 minutes for the filtered fetch and one minute for
+the offline history check. This preserves the original 15-minute budget
+for the other steps, including a full checkout if history is missing.
+GitHub compares input strings case-insensitively for the deadline. The
+Bash selector still requires exact matches, and a full checkout always
+has a 15-minute cap. A step timeout fails the job.
+
 ### Lifecycle inputs
 
 The Lifecycle accepts its applicable shared rows above and these six optional inputs:

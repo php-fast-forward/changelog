@@ -168,7 +168,15 @@ jobs:
   changelog:
     name: Publish Changelog
     runs-on: ${{ fromJSON(inputs.runs-on) }}
-    timeout-minutes: 15
+    # GitHub sets the job deadline before the case-sensitive Bash selector runs.
+    # Reserve the original 15 minutes plus 14 for the filtered fetch and 1 for its history check.
+    timeout-minutes: >-
+      ${{ inputs.source == 'tags' && inputs.base-ref == 'HEAD'
+      && inputs.template == 'keep-a-changelog' && inputs.generated-files == '[]'
+      && inputs.working-directory == '.' && inputs.fragment-directory == '.changelog'
+      && inputs.changelog-file == 'CHANGELOG.md'
+      && (inputs.repository || github.repository) == github.repository
+      && 30 || 15 }}
     environment: ${{ inputs.environment }}
     permissions:
       contents: write
@@ -280,6 +288,7 @@ jobs:
       - name: Check Out Publication Inputs
         id: limited
         if: steps.scope.outputs.limited == 'true'
+        timeout-minutes: 14
         uses: actions/checkout@v7.0.1
         with:
           repository: ${{ inputs.repository || github.repository }}
@@ -298,6 +307,7 @@ jobs:
       - name: Verify Local Publication History
         id: history
         if: steps.scope.outputs.limited == 'true'
+        timeout-minutes: 1
         shell: bash
         working-directory: publish-inputs
         env:
@@ -315,6 +325,7 @@ jobs:
 
       - name: Check Out Complete Consumer Data
         if: steps.history.outputs.complete != 'true'
+        timeout-minutes: 15
         uses: actions/checkout@v7.0.1
         with:
           repository: ${{ inputs.repository || github.repository }}
