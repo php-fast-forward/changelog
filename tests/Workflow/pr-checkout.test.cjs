@@ -25,6 +25,7 @@ test('checks and feedback keep only constant paths after the exact comparison', 
   for (const operation of ['check', 'pr-status']) {
     const input = fixture({ FF_OPERATION: operation }, [
       { filename: '.changelog/note.md', status: 'added' }, { filename: 'src/file', status: 'modified' },
+      { filename: '.changelog/AGENTS.md', status: 'modified' },
     ]);
     assert.equal(await checkoutPaths(input), patterns);
     assert.deepEqual(input.requests, [{ owner: 'example', repo: 'consumer', basehead: `${base}...${head}`, page: 1, per_page: 1 }]);
@@ -47,6 +48,7 @@ test('uncertain or historical comparisons keep all blobs', async () => {
   for (const files of [
     [], null, Array(300).fill({ filename: 'part', status: 'added' }),
     [{ filename: 'unrelated', status: 'removed' }], [{ filename: 'other', status: 'renamed', previous_filename: 'old' }],
+    [{ filename: '.changelog/nested/AGENTS.md', status: 'modified' }],
     [{ filename: '.changelog/old.md', status: 'modified' }], [{ filename: 'CHANGELOG.md', status: 'modified' }],
   ]) assert.equal(await checkoutPaths(fixture({}, files)), '');
   const input = fixture();

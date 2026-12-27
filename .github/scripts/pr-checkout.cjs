@@ -22,7 +22,8 @@ async function checkoutPaths({ github, context, env = process.env }) {
     for (const file of data.files) {
       if (!file.filename || file.previous_filename || !['added', 'modified'].includes(file.status)
           || file.filename === 'CHANGELOG.md' || file.filename === '.changelog'
-          || (file.filename.startsWith('.changelog/') && file.status !== 'added')) return '';
+          || (file.filename.startsWith('.changelog/') && file.status !== 'added'
+              && file.filename !== '.changelog/AGENTS.md')) return '';
     }
     return paths;
   } catch {
