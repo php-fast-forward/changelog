@@ -91,10 +91,22 @@ workflow revision and the job token to read the [commit comparison](https://docs
 The same Git and PR validation still runs against the original SHAs.
 
 A full checkout remains the default for custom paths, generated outputs,
-managed version heads, divergent branches, unavailable comparisons, 300 or
-more changed files, removals, renames and edits to inherited notes or history.
+divergent branches, unavailable comparisons, 300 or more changed files,
+removals, renames and edits to inherited notes or history.
 Dependabot reads the base with the same path restriction for the default layout
-and creates its fragment through the API. Version and Publish are unchanged.
+and creates its fragment through the API.
+
+Version preparation with `source: tags`, the built-in template, `HEAD` and
+the default paths keeps all commits and tags, the current changelog files
+and historical blobs below 64 KiB. It checks fragment history offline.
+Missing objects trigger a clean full checkout at the same commit. Custom
+paths, other history sources and generated outputs retain full checkouts.
+
+After preparation, feedback can use the limited paths for the exact open
+Bot PR in the same repository when it updates an existing changelog and
+only removes consumed fragment paths. The signed transaction still has
+to pass validation. Direct PR events for managed heads and publication
+keep full checkouts.
 
 ### Lifecycle inputs
 

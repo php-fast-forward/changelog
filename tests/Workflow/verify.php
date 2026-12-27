@@ -608,11 +608,16 @@ verifyWorkflow(
     'Authentication must preserve raw-token and built-in fallback without persisting credentials.',
 );
 $check = Yaml::parseFile($root . '/.github/workflows/changelog-check.yml');
-foreach ([$check['jobs']['changelog'], $feedback['jobs']['status'], $fragment] as $job) {
+$versionJob = $versionWorkflow['jobs']['changelog'];
+foreach ([$check['jobs']['changelog'], $feedback['jobs']['status'], $fragment, $versionJob] as $job) {
     $selector = workflowStep($job, 'Select Consumer Checkout');
     $checkout = workflowStep(
         $job,
-        'pr-status' === $selector['env']['FF_OPERATION'] ? 'Check Out Consumer Data Without Executing It' : 'Check Out Consumer Data',
+        match ($selector['env']['FF_OPERATION']) {
+            'pr-status' => 'Check Out Consumer Data Without Executing It',
+            'version' => 'Check Out Version Inputs',
+            default => 'Check Out Consumer Data',
+        },
     );
     $order = array_flip(array_column($job['steps'], 'name'));
     $runtimeStep = workflowStep($job, 'Check Out The Called Workflow Runtime');
@@ -631,6 +636,39 @@ foreach ([$check['jobs']['changelog'], $feedback['jobs']['status'], $fragment] a
     );
     ++$assertions;
 }
+$limited = workflowStep($versionJob, 'Check Out Version Inputs');
+$history = workflowStep($versionJob, 'Verify Local Fragment History');
+$complete = workflowStep($versionJob, 'Check Out Complete Consumer Data');
+$prepare = workflowStep($versionJob, 'Run The Shared Version Action');
+verifyWorkflow(
+    'blob:limit=65536' === $limited['with']['filter']
+        && "steps.scope.outputs.result != ''" === $limited['if'] && $limited['if'] === $history['if']
+        && 'version-inputs' === $limited['with']['path'] && $limited['with']['path'] === $history['working-directory']
+        && '${{ steps.limited.outputs.commit }}' === $history['env']['FF_BASE']
+        && 'none' === $history['env']['GIT_ALLOW_PROTOCOL'] && '1' === $history['env']['GIT_NO_LAZY_FETCH']
+        && '1' === $prepare['env']['GIT_NO_LAZY_FETCH']
+        && "steps.history.outputs.complete != 'true'" === $complete['if']
+        && "\${{ steps.limited.outputs.commit || format('refs/heads/{0}', inputs.base-branch) }}" === $complete['with']['ref']
+        && 'version-full' === $complete['with']['path']
+        && ! isset($complete['with']['filter']) && ! isset($complete['with']['sparse-checkout'])
+        && 0 === $complete['with']['fetch-depth'] && false === $complete['with']['persist-credentials']
+        && '${{ steps.auth.outputs.token }}' === $limited['with']['token'] && $limited['with']['token'] === $complete['with']['token']
+        && str_contains(
+            $prepare['with']['working-directory'],
+            "steps.history.outputs.complete == 'true' && 'version-inputs' || 'version-full'",
+        ),
+    'Version must prove local fragment history or use a separate complete checkout at the same revision.',
+);
+verifyWorkflow(
+    '${{ steps.snapshot.outputs.version-head }}' === workflowStep(
+        $feedback['jobs']['status'], 'Select Consumer Checkout',
+    )['env']['FF_VERSION_HEAD']
+        && '1' === workflowStep(
+            $feedback['jobs']['status'], 'Validate And Render Feedback, Including Failed Contributions',
+        )['env']['GIT_NO_LAZY_FETCH'],
+    'Only the trusted snapshot can mark an exact generated head for selective feedback.',
+);
+$assertions += 2;
 verifyWorkflow(
     ! isset($check['on']['workflow_call']['inputs']['app-client-id'])
         && ! isset($check['on']['workflow_call']['secrets']['app-private-key'])
@@ -728,6 +766,41 @@ $directory = sys_get_temp_dir() . '/changelog-workflow-' . bin2hex(random_bytes(
 $filesystem->mkdir($directory);
 
 try {
+    // Exercise the real history guard after the original fragment has disappeared.
+    foreach ([128, 70000] as $size) {
+        $fixture = $directory . '/history-' . $size;
+        $filesystem->mkdir($fixture);
+        $base = trim(workflowGuard(<<<'BASH'
+            set -euo pipefail
+            git init -q source
+            git -C source config uploadpack.allowFilter true
+            mkdir source/.changelog
+            printf '%*s\n' "$SIZE" x > source/.changelog/old.md
+            printf '%70000s\n' y > source/large.bin
+            git -C source add .
+            git -C source -c user.name=Fixture -c user.email=test@example.org commit -qm note
+            git -C source rm -q .changelog/old.md
+            git -C source -c user.name=Fixture -c user.email=test@example.org commit -qm consume
+            git -C source rev-parse HEAD > "$GITHUB_OUTPUT"
+            git clone -q --no-local --no-checkout --filter=blob:limit=65536 source filtered
+            BASH, $fixture, [
+            'SIZE' => (string) $size, 'GIT_ALLOW_PROTOCOL' => 'file',
+            'GIT_CONFIG_NOSYSTEM' => '1', 'GIT_CONFIG_GLOBAL' => '/dev/null',
+        ], 0));
+        $result = workflowGuard($history['run'], $fixture . '/filtered', [...$history['env'], 'FF_BASE' => $base], 0);
+        verifyWorkflow(
+            (128 === $size ? 'complete=true' : '') === trim($result),
+            'Only missing fragment history must trigger the complete checkout.',
+        );
+        workflowGuard(
+            $history['run'],
+            $fixture . '/filtered',
+            [...$history['env'], 'FF_BASE' => str_repeat('a', 40)],
+            1,
+        );
+        $assertions += 2;
+    }
+
     // Execute each real composite shell body with inert inputs and a PHP argv double.
     $filesystem->dumpFile($directory . '/daemon-mock', <<<'BASH'
         php() {
@@ -1402,6 +1475,23 @@ try {
     }
     workflowScriptGuard($guard, $directory, [...$environment, 'FF_BASE' => ''],
         [...$pr, 'base' => ['sha' => 'main', 'ref' => 'main']], 1);
+    $managed = [...$environment, 'FF_EVENT' => 'push', 'FF_BASE' => '', 'FF_MANAGED_BRANCH' => 'changelog/version',
+        'FF_AUTOMATION_ACTOR' => 'github-actions[bot]'];
+    $repo = ['full_name' => 'fixture/consumer'];
+    $snapshot = [...$pr, 'number' => 7, 'user' => ['type' => 'Bot', 'login' => 'github-actions[bot]'],
+        'head' => [...$pr['head'], 'ref' => 'changelog/version', 'repo' => $repo], 'base' => [...$pr['base'], 'repo' => $repo]];
+    foreach ([
+        [], ['state' => 'closed'], ['number' => 8], ['user' => ['type' => 'User']], ['user' => ['login' => 'other[bot]']],
+        ['head' => ['sha' => $base]], ['head' => ['ref' => 'other']], ['head' => ['repo' => ['full_name' => 'fork/repo']]],
+        ['base' => ['ref' => 'other']], ['base' => ['repo' => ['full_name' => 'other/repo']]],
+    ] as $changes) {
+        $result = workflowScriptGuard($guard, $directory, $managed, array_replace_recursive($snapshot, $changes), 0);
+        verifyWorkflow(
+            ['base' => $base, ...([] === $changes ? ['version-head' => 'true'] : [])] === $result['outputs'],
+            'Generated feedback requires the open same-repository Bot PR at the exact selected head and branches.',
+        );
+        ++$assertions;
+    }
     verifyWorkflow(! is_file($directory . '/unexpected'), 'PR metadata must never become executable shell text.');
     $guard = $comment['steps'][0]['with']['script'];
     foreach ([
@@ -1833,7 +1923,7 @@ $dispatchFixtures = new Process([
 $dispatchFixtures->setTimeout(30);
 $dispatchFixtures->mustRun();
 echo $dispatchFixtures->getOutput();
-$assertions += 7;
+$assertions += 9;
 
 echo json_encode(['status' => 'passed', 'workflow_cases' => $assertions, 'network_requests' => 0,
     'publication' => false, 'consumer_installation' => false], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT) . PHP_EOL;

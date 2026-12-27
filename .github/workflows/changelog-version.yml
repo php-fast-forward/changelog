@@ -227,21 +227,77 @@ jobs:
           base-branch: ${{ inputs.base-branch }}
           automation-actor: ${{ inputs.automation-actor }}
 
-      - name: Check Out Consumer Data
+      - name: Select Consumer Checkout
+        id: scope
+        uses: actions/github-script@v9.0.0
+        env:
+          FF_OPERATION: version
+          FF_REPOSITORY: ${{ inputs.repository || github.repository }}
+          FF_FRAGMENT_DIRECTORY: ${{ inputs.fragment-directory }}
+          FF_CHANGELOG_FILE: ${{ inputs.changelog-file }}
+          FF_GENERATED_FILES: ${{ inputs.generated-files }}
+          FF_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+          FF_TEMPLATE: ${{ inputs.template }}
+          FF_BASE_REF: ${{ inputs.base-ref }}
+          FF_SOURCE: ${{ inputs.source }}
+        with:
+          result-encoding: string
+          script: |
+            const { checkoutPaths } = require('./.changelog-runtime/.github/scripts/pr-checkout.cjs');
+            return await checkoutPaths({ github, context });
+
+      - name: Check Out Version Inputs
+        id: limited
+        if: steps.scope.outputs.result != ''
         uses: actions/checkout@v7.0.1
         with:
           repository: ${{ inputs.repository || github.repository }}
           ref: refs/heads/${{ inputs.base-branch }}
           token: ${{ steps.auth.outputs.token }}
-          path: project
+          path: version-inputs
+          fetch-depth: 0
+          filter: blob:limit=65536
+          sparse-checkout: ${{ steps.scope.outputs.result }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Verify Local Fragment History
+        id: history
+        if: steps.scope.outputs.result != ''
+        shell: bash
+        working-directory: version-inputs
+        env:
+          FF_BASE: ${{ steps.limited.outputs.commit }}
+          GIT_ALLOW_PROTOCOL: none
+          GIT_NO_LAZY_FETCH: '1'
+        run: |
+          set -euo pipefail
+          [[ "$FF_BASE" =~ ^[a-f0-9]{40}$ && "$(git rev-parse HEAD)" == "$FF_BASE" ]]
+          # Origin proofs can read earlier fragment revisions on any fetched branch.
+          if git rev-list --objects --no-object-names --full-history --missing=print --all HEAD -- .changelog |
+              awk '/^\?/ { missing = 1 } END { exit missing }'; then
+            echo 'complete=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check Out Complete Consumer Data
+        if: steps.history.outputs.complete != 'true'
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: ${{ inputs.repository || github.repository }}
+          ref: ${{ steps.limited.outputs.commit || format('refs/heads/{0}', inputs.base-branch) }}
+          token: ${{ steps.auth.outputs.token }}
+          # Keep complete checkouts separate from the partial clone on persistent runners.
+          path: version-full
           fetch-depth: 0
           persist-credentials: false
 
       - name: Run The Shared Version Action
         id: operation
         uses: ./.changelog-runtime/.github/actions/version
+        env:
+          GIT_NO_LAZY_FETCH: '1'
         with:
-          working-directory: project/${{ inputs.working-directory }}
+          working-directory: ${{ steps.history.outputs.complete == 'true' && 'version-inputs' || 'version-full' }}/${{ inputs.working-directory }}
           fragment-directory: ${{ inputs.fragment-directory }}
           changelog-file: ${{ inputs.changelog-file }}
           locale: ${{ inputs.locale }}
