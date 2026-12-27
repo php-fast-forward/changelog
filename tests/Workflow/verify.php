@@ -802,8 +802,84 @@ try {
       /\b(?:github|inputs|needs|steps)(?:\.[A-Za-z_][A-Za-z0-9_-]*)+/g,
       path => JSON.stringify(path.split('.').reduce((value, key) => value?.[key], snapshot) ?? ''),
     );
-    core.setOutput('eligible', new Function('return Boolean(' + condition + ')')());
+    core.setOutput('eligible', new Function('format', 'return Boolean(' + condition + ')')(
+      (template, ...values) => template.replace(/\{(\d+)\}/g, (_, index) => String(values[Number(index)])),
+    ));
     JS_WRAP;
+    // Execute actual lifecycle selectors: successful service tests cannot detect a disabled event route.
+    $lifecycleSnapshot = [
+        'cancelled' => false,
+        'github' => [
+            'event_name' => 'pull_request_target', 'repository' => 'fixture/consumer',
+            'ref' => 'refs/heads/main', 'base_ref' => 'main',
+            'event' => [
+                'action' => 'opened', 'repository' => ['default_branch' => 'main'],
+                'pull_request' => [
+                    'user' => ['login' => 'dependabot[bot]'], 'merged' => false,
+                    'base' => ['ref' => 'main'],
+                    'head' => ['ref' => 'dependabot/composer/group', 'repo' => ['full_name' => 'fixture/consumer']],
+                ],
+            ],
+        ],
+        'inputs' => [
+            'base-branch' => '', 'managed-branch' => 'changelog/version', 'dry-run' => false,
+            'prepare-release' => true, 'publish' => true,
+            'dependabot-pull-request' => 0, 'dependabot-head-sha' => '',
+        ],
+        'needs' => ['version' => ['result' => 'skipped', 'outputs' => ['pull-request' => '', 'head-sha' => '']]],
+    ];
+    foreach ([
+        'bot-opened' => [[], ['dependabot', 'feedback']],
+        'bot-synchronized' => [['github' => ['event' => ['action' => 'synchronize']]], ['dependabot', 'feedback']],
+        'bot-reopened' => [['github' => ['event' => ['action' => 'reopened']]], ['dependabot', 'feedback']],
+        'human-pr' => [['github' => ['event' => ['pull_request' => ['user' => ['login' => 'contributor']]]]], [
+            'feedback',
+        ]],
+        'fork-pr' => [['github' => ['event' => ['pull_request' => ['head' => ['repo' => ['full_name' => 'other/fork']]]]]], [
+            'feedback',
+        ]],
+        'other-base' => [['github' => ['base_ref' => 'other']], []],
+        'read-only-pr' => [['github' => ['event_name' => 'pull_request']], ['check']],
+        'main-push' => [['github' => ['event_name' => 'push']], ['version', 'report']],
+        'other-push' => [['github' => ['event_name' => 'push', 'ref' => 'refs/heads/other']], []],
+        'manual-prepare' => [['github' => ['event_name' => 'workflow_dispatch']], ['version', 'report']],
+        'manual-fragment' => [[
+            'github' => ['event_name' => 'workflow_dispatch'],
+            'inputs' => ['dependabot-pull-request' => 7, 'dependabot-head-sha' => str_repeat('a', 40)],
+        ], ['dependabot']],
+        'preview-fragment' => [[
+            'github' => ['event_name' => 'workflow_dispatch'],
+            'inputs' => ['dependabot-pull-request' => 7, 'dependabot-head-sha' => str_repeat(
+                'a',
+                40,
+            ), 'dry-run' => true],
+        ], []],
+        'closed-unmerged' => [['github' => ['event' => ['action' => 'closed']]], []],
+        'approved-managed-merge' => [['github' => ['event' => [
+            'action' => 'closed', 'pull_request' => ['merged' => true, 'head' => ['ref' => 'changelog/version']],
+        ]]], ['publish', 'report']],
+        'ordinary-merge' => [['github' => ['event' => ['action' => 'closed', 'pull_request' => ['merged' => true]]]], []],
+        'generated-head' => [[
+            'github' => ['event_name' => 'workflow_call'],
+            'needs' => ['version' => ['result' => 'success', 'outputs' => ['pull-request' => '7', 'head-sha' => str_repeat(
+                'b',
+                40,
+            )]]],
+        ], ['validate-version']],
+    ] as $case => [$overrides, $eligibleJobs]) {
+        $snapshot = array_replace_recursive($lifecycleSnapshot, $overrides);
+        foreach (['check', 'dependabot', 'feedback', 'version', 'validate-version', 'publish', 'report'] as $jobName) {
+            $evaluated = workflowScriptGuard($feedbackConditionGuard, $directory, [
+                'FF_FEEDBACK_CONTEXT' => json_encode($snapshot, JSON_THROW_ON_ERROR),
+                'FF_FEEDBACK_CONDITION' => $lifecycle['jobs'][$jobName]['if'],
+            ], [], 0);
+            verifyWorkflow(
+                ['eligible' => in_array($jobName, $eligibleJobs, true)] === $evaluated['outputs'],
+                'Lifecycle event routing regressed: ' . $case . '/' . $jobName,
+            );
+            ++$assertions;
+        }
+    }
     $actionWorkflow = Yaml::parseFile($root . '/.github/workflows/repository-action.yml');
     $composite = $actionWorkflow['jobs']['composite-action'];
     verifyWorkflow(

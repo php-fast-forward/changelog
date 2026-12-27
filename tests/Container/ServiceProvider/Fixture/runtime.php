@@ -49,3 +49,9 @@ function stream_isatty(mixed $stream): bool
 
     return RuntimeDefaults::$terminal;
 }
+
+/** Records retry delays without sleeping. */
+function usleep(int $microseconds): void
+{
+    RuntimeDefaults::$retryDelays[] = $microseconds;
+}
