@@ -105,8 +105,16 @@ paths, other history sources and generated outputs retain full checkouts.
 After preparation, feedback can use the limited paths for the exact open
 Bot PR in the same repository when it updates an existing changelog and
 only removes consumed fragment paths. The signed transaction still has
-to pass validation. Direct PR events for managed heads and publication
-keep full checkouts.
+to pass validation. Direct PR events for managed heads keep full checkouts.
+
+Publication uses the same eligibility rules as version preparation. It
+checks out the exact merge commit and retains historical blobs below
+512 KiB because it also reads the changelog before consolidation. It
+checks both changelog and fragment history offline across all fetched
+refs. Missing evidence selects a separate full checkout of that same
+merge commit. Signed head, complete tree, ancestry and origin checks
+still run before publication. Generated outputs, including a PHAR, and
+custom paths or templates always use a full checkout.
 
 ### Lifecycle inputs
 

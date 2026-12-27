@@ -9,7 +9,7 @@ async function checkoutPaths({ github, context, env = process.env }) {
   // Dependabot reads the immutable base and writes through the API, with no local diff.
   if (env.FF_OPERATION === 'dependabot') return paths;
   if (env.FF_GENERATED_FILES !== '[]') return '';
-  if (env.FF_OPERATION === 'version') {
+  if (env.FF_OPERATION === 'version' || env.FF_OPERATION === 'publish') {
     return env.FF_WORKING_DIRECTORY === '.' && env.FF_TEMPLATE === 'keep-a-changelog'
       && env.FF_BASE_REF === 'HEAD' && env.FF_SOURCE === 'tags' ? paths : '';
   }

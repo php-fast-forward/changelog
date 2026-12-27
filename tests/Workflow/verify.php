@@ -609,13 +609,16 @@ verifyWorkflow(
 );
 $check = Yaml::parseFile($root . '/.github/workflows/changelog-check.yml');
 $versionJob = $versionWorkflow['jobs']['changelog'];
-foreach ([$check['jobs']['changelog'], $feedback['jobs']['status'], $fragment, $versionJob] as $job) {
+$publicationWorkflow = Yaml::parseFile($root . '/.github/workflows/changelog-publish.yml');
+$publicationJob = $publicationWorkflow['jobs']['changelog'];
+foreach ([$check['jobs']['changelog'], $feedback['jobs']['status'], $fragment, $versionJob, $publicationJob] as $job) {
     $selector = workflowStep($job, 'Select Consumer Checkout');
     $checkout = workflowStep(
         $job,
         match ($selector['env']['FF_OPERATION']) {
             'pr-status' => 'Check Out Consumer Data Without Executing It',
             'version' => 'Check Out Version Inputs',
+            'publish' => 'Check Out Publication Inputs',
             default => 'Check Out Consumer Data',
         },
     );
@@ -636,6 +639,36 @@ foreach ([$check['jobs']['changelog'], $feedback['jobs']['status'], $fragment, $
     );
     ++$assertions;
 }
+$publicationInputs = workflowStep($publicationJob, 'Check Out Publication Inputs');
+$publicationHistory = workflowStep($publicationJob, 'Verify Local Publication History');
+$publicationFull = workflowStep($publicationJob, 'Check Out Complete Consumer Data');
+$publish = workflowStep($publicationJob, 'Run The Shared Publish Action');
+verifyWorkflow(
+    'publish' === workflowStep($publicationJob, 'Select Consumer Checkout')['env']['FF_OPERATION']
+        && 'blob:limit=524288' === $publicationInputs['with']['filter']
+        && "steps.scope.outputs.result != ''" === $publicationInputs['if']
+        && $publicationInputs['if'] === $publicationHistory['if']
+        && 'publish-inputs' === $publicationInputs['with']['path']
+        && 'publish-inputs' === $publicationHistory['working-directory']
+        && '${{ inputs.target-sha }}' === $publicationHistory['env']['FF_TARGET']
+        && '${{ inputs.target-sha }}' === $publicationInputs['with']['ref']
+        && '${{ inputs.target-sha }}' === $publicationFull['with']['ref']
+        && 'none' === $publicationHistory['env']['GIT_ALLOW_PROTOCOL']
+        && '1' === $publicationHistory['env']['GIT_NO_LAZY_FETCH']
+        && '1' === $publish['env']['GIT_NO_LAZY_FETCH']
+        && "steps.history.outputs.complete != 'true'" === $publicationFull['if']
+        && 'publish-full' === $publicationFull['with']['path']
+        && ! isset($publicationFull['with']['filter']) && ! isset($publicationFull['with']['sparse-checkout'])
+        && 0 === $publicationFull['with']['fetch-depth'] && false === $publicationFull['with']['persist-credentials']
+        && '${{ steps.auth.outputs.token }}' === $publicationInputs['with']['token']
+        && $publicationInputs['with']['token'] === $publicationFull['with']['token']
+        && str_contains(
+            $publish['with']['working-directory'],
+            "steps.history.outputs.complete == 'true' && 'publish-inputs' || 'publish-full'",
+        ),
+    'Publication must verify local evidence offline or check out the exact same merge in a separate directory.',
+);
+++$assertions;
 $limited = workflowStep($versionJob, 'Check Out Version Inputs');
 $history = workflowStep($versionJob, 'Verify Local Fragment History');
 $complete = workflowStep($versionJob, 'Check Out Complete Consumer Data');
@@ -766,9 +799,9 @@ $directory = sys_get_temp_dir() . '/changelog-workflow-' . bin2hex(random_bytes(
 $filesystem->mkdir($directory);
 
 try {
-    // Exercise the real history guard after the original fragment has disappeared.
-    foreach ([128, 70000] as $size) {
-        $fixture = $directory . '/history-' . $size;
+    // Exercise both guards after consolidation replaces history and deletes the original note.
+    foreach ([[128, 300000], [70000, 300000], [524288, 300000], [128, 524288]] as [$size, $centralSize]) {
+        $fixture = $directory . '/history-' . $size . '-' . $centralSize;
         $filesystem->mkdir($fixture);
         $base = trim(workflowGuard(<<<'BASH'
             set -euo pipefail
@@ -776,15 +809,20 @@ try {
             git -C source config uploadpack.allowFilter true
             mkdir source/.changelog
             printf '%*s\n' "$SIZE" x > source/.changelog/old.md
-            printf '%70000s\n' y > source/large.bin
+            printf '%*s\n' "$CENTRAL_SIZE" c > source/CHANGELOG.md
+            printf '%600000s\n' y > source/large.bin
             git -C source add .
             git -C source -c user.name=Fixture -c user.email=test@example.org commit -qm note
             git -C source rm -q .changelog/old.md
+            printf 'consolidated\n' > source/CHANGELOG.md
+            git -C source add CHANGELOG.md
             git -C source -c user.name=Fixture -c user.email=test@example.org commit -qm consume
             git -C source rev-parse HEAD > "$GITHUB_OUTPUT"
             git clone -q --no-local --no-checkout --filter=blob:limit=65536 source filtered
+            git clone -q --no-local --no-checkout --filter="$PUBLISH_FILTER" source publication
             BASH, $fixture, [
-            'SIZE' => (string) $size, 'GIT_ALLOW_PROTOCOL' => 'file',
+            'SIZE' => (string) $size, 'CENTRAL_SIZE' => (string) $centralSize,
+            'PUBLISH_FILTER' => $publicationInputs['with']['filter'], 'GIT_ALLOW_PROTOCOL' => 'file',
             'GIT_CONFIG_NOSYSTEM' => '1', 'GIT_CONFIG_GLOBAL' => '/dev/null',
         ], 0));
         $result = workflowGuard($history['run'], $fixture . '/filtered', [...$history['env'], 'FF_BASE' => $base], 0);
@@ -798,7 +836,23 @@ try {
             [...$history['env'], 'FF_BASE' => str_repeat('a', 40)],
             1,
         );
-        $assertions += 2;
+        $publicationResult = workflowGuard(
+            $publicationHistory['run'],
+            $fixture . '/publication',
+            [...$publicationHistory['env'], 'FF_TARGET' => $base],
+            0,
+        );
+        verifyWorkflow(
+            (max($size, $centralSize) < 524288 ? 'complete=true' : '') === trim($publicationResult),
+            'Publication needs both historical inputs but not unrelated large blobs.',
+        );
+        workflowGuard(
+            $publicationHistory['run'],
+            $fixture . '/publication',
+            [...$publicationHistory['env'], 'FF_TARGET' => str_repeat('a', 40)],
+            1,
+        );
+        $assertions += 4;
     }
 
     // Execute each real composite shell body with inert inputs and a PHP argv double.
@@ -1646,8 +1700,7 @@ try {
     }
 
     // Evaluate the actual YAML credential expressions and then execute the auth boundary.
-    $publishJob = Yaml::parseFile($root . '/.github/workflows/changelog-publish.yml')['jobs']['changelog'];
-    $keyExpression = workflowStep($publishJob, 'Authenticate Trusted GitHub Operations')['with']['app-private-key'];
+    $keyExpression = workflowStep($publicationJob, 'Authenticate Trusted GitHub Operations')['with']['app-private-key'];
     $expression = static fn(string $value): string => (string) preg_replace(
         '/\b(inputs|secrets)\.([A-Za-z0-9_-]+)/',
         '$1["$2"]',
@@ -1706,8 +1759,6 @@ try {
     $filesystem->remove($channelDirectory);
 }
 
-$publicationWorkflow = Yaml::parseFile($root . '/.github/workflows/changelog-publish.yml');
-$publicationJob = $publicationWorkflow['jobs']['changelog'];
 verifyWorkflow(
     1 === preg_match('/\A[A-Za-z_][A-Za-z0-9_]*\z/', 'RELEASE_CHANNEL_APP_PRIVATE_KEY')
         && 0 === preg_match('/\A[A-Za-z_][A-Za-z0-9_]*\z/', 'app-private-key')

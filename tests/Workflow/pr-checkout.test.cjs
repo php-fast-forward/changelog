@@ -65,20 +65,22 @@ test('Dependabot only needs the base and never compares the live PR', async () =
   assert.equal(await checkoutPaths(input), '');
 });
 
-test('version preparation limits only the built-in tag-based inputs', async () => {
-  const options = {
-    FF_OPERATION: 'version', FF_WORKING_DIRECTORY: '.', FF_TEMPLATE: 'keep-a-changelog',
-    FF_BASE_REF: 'HEAD', FF_SOURCE: 'tags', FF_BASE: '', FF_HEAD: '',
-  };
-  const input = fixture(options);
-  assert.equal(await checkoutPaths(input), patterns);
-  assert.deepEqual(input.requests, []);
-  for (const changes of [
-    { FF_TEMPLATE: 'template.php' }, { FF_BASE_REF: 'main' }, { FF_WORKING_DIRECTORY: 'lib' },
-    { FF_REPOSITORY: 'other/repo' }, { FF_GENERATED_FILES: '["dist/tool"]' }, { FF_SOURCE: 'auto' },
-    { FF_FRAGMENT_DIRECTORY: 'changes' }, { FF_CHANGELOG_FILE: 'history.md' },
-  ]) assert.equal(await checkoutPaths(fixture({ ...options, ...changes })), '');
-});
+for (const operation of ['version', 'publish']) {
+  test(`${operation} limits only the built-in tag-based inputs`, async () => {
+    const options = {
+      FF_OPERATION: operation, FF_WORKING_DIRECTORY: '.', FF_TEMPLATE: 'keep-a-changelog',
+      FF_BASE_REF: 'HEAD', FF_SOURCE: 'tags', FF_BASE: '', FF_HEAD: '',
+    };
+    const input = fixture(options);
+    assert.equal(await checkoutPaths(input), patterns);
+    assert.deepEqual(input.requests, []);
+    for (const changes of [
+      { FF_TEMPLATE: 'template.php' }, { FF_BASE_REF: 'main' }, { FF_WORKING_DIRECTORY: 'lib' },
+      { FF_REPOSITORY: 'other/repo' }, { FF_GENERATED_FILES: '["dist/changelog"]' }, { FF_SOURCE: 'auto' },
+      { FF_FRAGMENT_DIRECTORY: 'changes' }, { FF_CHANGELOG_FILE: 'history.md' }, { FF_SOURCE: 'github' },
+    ]) assert.equal(await checkoutPaths(fixture({ ...options, ...changes })), '');
+  });
+}
 
 test('post-version feedback requires a fresh managed snapshot and a simple consolidation', async () => {
   const history = { filename: 'CHANGELOG.md', status: 'modified' };
