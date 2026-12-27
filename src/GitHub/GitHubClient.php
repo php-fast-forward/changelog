@@ -380,9 +380,11 @@ final readonly class GitHubClient implements GitHubClientInterface, GitHubFilter
             if ($status < 200 || $status >= 300) {
                 if (429 === $status || ($status >= 500 && $status <= 599)) {
                     $after = $response->getHeaders(false)['retry-after'][0] ?? (429 === $status ? null : '0');
-                    $seconds = null !== $after && 1 === preg_match('/\A[0-9]+\z/', $after)
-                        ? (strlen($after) > 2 ? 31 : (int) $after)
-                        : null;
+                    $seconds = null;
+                    if (null !== $after && 1 === preg_match('/\A[0-9]+\z/', $after)) {
+                        $digits = ltrim($after, '0');
+                        $seconds = strlen($digits) > 2 ? 31 : (int) $digits;
+                    }
 
                     throw new GitHubTransientException(
                         'GitHub API request failed with HTTP ' . $status . '.',
