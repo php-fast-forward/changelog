@@ -138,6 +138,8 @@ jobs:
           FF_HEAD: ${{ inputs.head-sha }}
           FF_BASE: ${{ inputs.base-sha }}
           FF_BRANCH: ${{ inputs.base-branch || github.event.repository.default_branch }}
+          FF_MANAGED_BRANCH: ${{ inputs.managed-branch }}
+          FF_AUTOMATION_ACTOR: ${{ inputs.automation-actor }}
           FF_COMMENT_MODE: ${{ inputs.comment-mode }}
         with:
           github-token: ${{ secrets.token || github.token }}
@@ -167,14 +169,23 @@ jobs:
             }
 
             let base = input.FF_BASE;
+            let versionHead = false;
             if (!base) {
               const { data } = await github.rest.pulls.get({ ...context.repo, pull_number: number });
               base = data.base.sha;
+              const repository = `${context.repo.owner}/${context.repo.repo}`;
+              versionHead = ['push', 'workflow_dispatch'].includes(input.FF_EVENT)
+                && data.number === number && data.state === 'open'
+                && data.base.repo?.full_name === repository && data.base.ref === input.FF_BRANCH
+                && data.head?.repo?.full_name === repository && data.head.sha === input.FF_HEAD
+                && data.head.ref === input.FF_MANAGED_BRANCH && data.user?.type === 'Bot'
+                && data.user.login === input.FF_AUTOMATION_ACTOR;
             }
 
             if (!sha.test(base)) throw new Error('An immutable base SHA is required.');
 
             core.setOutput('base', base);
+            if (versionHead) core.setOutput('version-head', 'true');
 
       - name: Check Out The Called Workflow Runtime
         uses: actions/checkout@v7.0.1
@@ -210,6 +221,7 @@ jobs:
           FF_MANAGED_BRANCH: ${{ inputs.managed-branch }}
           FF_HEAD: ${{ inputs.head-sha }}
           FF_BASE: ${{ steps.snapshot.outputs.base }}
+          FF_VERSION_HEAD: ${{ steps.snapshot.outputs.version-head }}
         with:
           result-encoding: string
           script: |
@@ -236,6 +248,8 @@ jobs:
         id: operation
         continue-on-error: true
         uses: ./.changelog-runtime/.github/actions/pr-status
+        env:
+          GIT_NO_LAZY_FETCH: '1'
         with:
           working-directory: project
           repository: ${{ github.repository }}
