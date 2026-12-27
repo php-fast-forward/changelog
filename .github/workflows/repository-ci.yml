@@ -3,7 +3,27 @@ name: 'Repository: Tests'
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      version-pr:
+        type: number
+        default: 0
+      version-head:
+        type: string
+        default: ''
+      version-base:
+        type: string
+        default: ''
   workflow_call:
+    inputs:
+      version-pr:
+        type: number
+        default: 0
+      version-head:
+        type: string
+        default: ''
+      version-base:
+        type: string
+        default: ''
     outputs:
       artifact:
         description: Fully qualified canonical executable artifact ID.
@@ -24,18 +44,87 @@ jobs:
   impact:
     uses: ./.github/workflows/repository-impact.yml
 
+  version-proof:
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    if: inputs.version-pr > 0 || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'changelog/version' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    outputs:
+      verified: ${{ steps.proof.outputs.verified }}
+    steps:
+      - name: Verify the current repository PR snapshot before loading source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FF_PR: ${{ inputs.version-pr || github.event.pull_request.number }}
+          FF_EVENT: ${{ github.event_name }}
+          FF_RUN_HEAD: ${{ github.sha }}
+          FF_REF: ${{ github.ref }}
+          FF_BASE: ${{ inputs.version-base || github.event.pull_request.base.sha }}
+          FF_HEAD: ${{ inputs.version-head || github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$FF_PR" =~ ^[1-9][0-9]*$ && "$FF_BASE" =~ ^[0-9a-f]{40}$ && "$FF_HEAD" =~ ^[0-9a-f]{40}$ ]]
+          if test "$FF_EVENT" = workflow_dispatch; then
+            if test "$FF_REF" = refs/heads/changelog/version; then
+              test "$FF_RUN_HEAD" = "$FF_HEAD"
+            else
+              test "$FF_REF" = refs/heads/main
+              test "$FF_RUN_HEAD" = "$FF_BASE"
+            fi
+          fi
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$FF_BASE"
+          gh api "repos/$GH_REPO/pulls/$FF_PR" | jq -e --arg base "$FF_BASE" --arg head "$FF_HEAD" --arg repo "$GH_REPO" \
+            '.state == "open" and .base.ref == "main" and .base.sha == $base and .head.sha == $head and .head.ref == "changelog/version" and .head.repo.full_name == $repo'
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.version-base || github.event.pull_request.base.sha }}
+          path: runtime
+          persist-credentials: false
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.version-head || github.event.pull_request.head.sha }}
+          path: project
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: shivammathur/setup-php@2.41.0
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          coverage: none
+      - run: composer install --working-dir=runtime --no-plugins --no-scripts --prefer-dist --no-interaction --no-progress
+      - id: proof
+        env:
+          FF_CHANGELOG_TOKEN: ${{ github.token }}
+          FF_PR: ${{ inputs.version-pr || github.event.pull_request.number }}
+          FF_HEAD: ${{ inputs.version-head || github.event.pull_request.head.sha }}
+          FF_BASE: ${{ inputs.version-base || github.event.pull_request.base.sha }}
+          FF_REPOSITORY: ${{ github.repository }}
+          FF_ACTOR: ${{ vars.CHANGELOG_AUTOMATION_ACTOR || 'github-actions[bot]' }}
+        run: |
+          set -euo pipefail
+          php runtime/bin/changelog github pr-status --cwd=project --repository="$FF_REPOSITORY" \
+            --pull-request="$FF_PR" --expected-head-sha="$FF_HEAD" --since="$FF_BASE" \
+            --base-branch=main --managed-branch=changelog/version --source=tags \
+            --generated-files='["dist/changelog"]' --resolve-pull-requests=true \
+            --automation-actor="$FF_ACTOR" --publish-status=false > "$RUNNER_TEMP/proof.json"
+          jq -e --arg head "$FF_HEAD" --arg base "$FF_BASE" \
+            '.status == "valid" and .kind == "managed-version" and .head_sha == $head and .base_sha == $base' "$RUNNER_TEMP/proof.json"
+          echo verified=true >> "$GITHUB_OUTPUT"
+
   phar-build:
-    needs: impact
-    if: needs.impact.outputs.runtime == 'true'
+    needs: [impact, version-proof]
+    if: needs.version-proof.outputs.verified == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
-      stale: ${{ steps.parity.outputs.stale }}
       artifact: ${{ steps.candidate.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ inputs.version-head || github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: shivammathur/setup-php@2.41.0
         with:
@@ -57,29 +146,32 @@ jobs:
           box compile --no-parallel --sort-compiled-files --config="$RUNNER_TEMP/changelog-runtime/box.json"
           install -m 755 "$RUNNER_TEMP/changelog-runtime/dist/changelog" "$RUNNER_TEMP/changelog"
           box verify "$RUNNER_TEMP/changelog"
-      - name: Compare the committed executable before execution
-        id: parity
-        shell: bash
-        run: |
-          set +e
-          cmp "$RUNNER_TEMP/changelog" dist/changelog
-          status=$?
-          set -e
-          case "$status" in
-            0) echo 'stale=false' >> "$GITHUB_OUTPUT" ;;
-            1) echo 'stale=true' >> "$GITHUB_OUTPUT" ;;
-            *) exit "$status" ;;
-          esac
       - id: candidate
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: changelog-build-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          name: changelog-build-${{ inputs.version-head || github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/changelog
           compression-level: 0
           if-no-files-found: error
 
+  candidate:
+    needs: [version-proof, phar-build]
+    if: always() && !cancelled() && needs.version-proof.outputs.verified == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      artifact: ${{ steps.identity.outputs.artifact }}
+    steps:
+      - id: identity
+        env:
+          BUILT: ${{ needs.phar-build.outputs.artifact }}
+        run: |
+          candidate="$BUILT"
+          [[ "$candidate" =~ ^[0-9]+$ ]]
+          echo "artifact=$candidate" >> "$GITHUB_OUTPUT"
+
   phar-runtime:
-    needs: phar-build
+    needs: candidate
+    if: always() && needs.candidate.result == 'success'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -94,7 +186,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ inputs.version-head || github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: shivammathur/setup-php@2.41.0
         with:
@@ -105,14 +197,14 @@ jobs:
       - run: composer install --no-plugins --no-scripts --prefer-dist --classmap-authoritative --no-interaction --no-progress
       - uses: actions/download-artifact@v8.0.2
         with:
-          artifact-ids: ${{ needs.phar-build.outputs.artifact }}
+          artifact-ids: ${{ needs.candidate.outputs.artifact }}
           merge-multiple: true
           path: ${{ runner.temp }}/phar
       - name: Qualify the same compiled bytes on every supported platform
         run: php tests/Phar/verify.php "${{ runner.temp }}/phar/changelog"
 
   packaging:
-    needs: [impact, phar-build]
+    needs: [impact, candidate]
     if: ${{ always() && !cancelled() }}
     name: Fresh Composer Installations (${{ matrix.dependencies }})
     runs-on: ubuntu-latest
@@ -131,14 +223,15 @@ jobs:
         env:
           FF_RESULT: ${{ needs.impact.result }}
           FF_RUNTIME: ${{ needs.impact.outputs.runtime }}
-          FF_BUILD: ${{ needs.phar-build.result }}
+          FF_BUILD: ${{ needs.candidate.result }}
+          FF_VERSION: ${{ inputs.version-pr || (github.event.pull_request.head.ref == 'changelog/version' && github.event.pull_request.number) || 0 }}
         shell: bash
         run: |
           if [[ "$FF_RESULT" != 'success' || ! "$FF_RUNTIME" =~ ^(true|false)$ ]]; then
             echo '::error::Validation scope failed or is incomplete; this required check cannot pass.'
             exit 1
           fi
-          if [[ "$FF_RUNTIME" == 'true' && "$FF_BUILD" != 'success' ]]; then
+          if [[ "$FF_VERSION" != '0' && "$FF_BUILD" != 'success' ]]; then
             echo '::error::The PHAR candidate was not built successfully.'
             exit 1
           fi
@@ -152,6 +245,7 @@ jobs:
         if: needs.impact.outputs.runtime == 'true'
         uses: actions/checkout@v7.0.1
         with:
+          ref: ${{ inputs.version-head || github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - name: Set Up PHP
@@ -163,16 +257,22 @@ jobs:
           tools: composer:v2
 
       - name: Download The Exact PHAR Candidate
-        if: needs.impact.outputs.runtime == 'true'
+        if: needs.impact.outputs.runtime == 'true' && needs.candidate.result == 'success'
         uses: actions/download-artifact@v8.0.2
         with:
-          artifact-ids: ${{ needs.phar-build.outputs.artifact }}
+          artifact-ids: ${{ needs.candidate.outputs.artifact }}
           merge-multiple: true
           path: ${{ runner.temp }}/phar
 
       - name: Install Development Harness Dependencies
         if: needs.impact.outputs.runtime == 'true'
         run: composer install --no-plugins --no-scripts --prefer-dist --no-interaction --no-progress
+
+      - name: Select The Committed Executable For Source Validation
+        if: needs.impact.outputs.runtime == 'true' && needs.candidate.result == 'skipped'
+        run: |
+          mkdir -p "$RUNNER_TEMP/phar"
+          install -m 755 dist/changelog "$RUNNER_TEMP/phar/changelog"
 
       - name: Validate Fresh Local And Global Consumers
         if: needs.impact.outputs.runtime == 'true'
@@ -215,6 +315,7 @@ jobs:
         if: needs.impact.outputs.runtime == 'true'
         uses: actions/checkout@v7.0.1
         with:
+          ref: ${{ inputs.version-head || github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - name: Set Up PHP
@@ -374,6 +475,7 @@ jobs:
         if: needs.impact.outputs.runtime == 'true'
         uses: actions/checkout@v7.0.1
         with:
+          ref: ${{ inputs.version-head || github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - name: Set Up PHP
@@ -440,7 +542,7 @@ jobs:
         if: always() && needs.impact.outputs.runtime == 'true' && matrix.os == 'windows-latest'
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: windows-integration-${{ matrix.shard }}
+          name: windows-integration-${{ matrix.shard }}-${{ inputs.version-pr || 0 }}
           path: |
             .build/integration.xml
             .build/integration-events.log
@@ -455,8 +557,9 @@ jobs:
       - name: Upload Native Line Coverage From This Run
         if: >-
           ${{ needs.impact.outputs.runtime == 'true' && success() && (matrix.os == 'ubuntu-latest' && matrix.php == '8.5') &&
-              ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-               (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+              ((!inputs.version-pr && ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+               (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) ||
+               (github.event_name == 'workflow_dispatch' && inputs.version-pr > 0 && github.sha == inputs.version-head)) }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: coverage-report-php
@@ -483,51 +586,57 @@ jobs:
 
   compiled:
     name: Compiled CLI Matches Qualified Source
-    needs: [phar-build, phar-runtime, packaging, component-compatibility, tests, windows]
-    if: always() && needs.phar-build.result != 'skipped'
+    needs: [candidate, phar-runtime, packaging, component-compatibility, tests, windows]
+    if: always() && !cancelled()
     runs-on: ubuntu-latest
     outputs:
-      artifact: ${{ needs.phar-build.outputs.artifact }}
+      artifact: ${{ needs.candidate.outputs.artifact }}
     steps:
       - name: Require Successful Source And Artifact Qualification
         env:
-          BUILD: ${{ needs.phar-build.result }}
+          CANDIDATE: ${{ needs.candidate.result }}
           RUNTIME: ${{ needs.phar-runtime.result }}
           PACKAGING: ${{ needs.packaging.result }}
           COMPONENTS: ${{ needs.component-compatibility.result }}
           TESTS: ${{ needs.tests.result }}
           WINDOWS: ${{ needs.windows.result }}
+          VERSION_PR: ${{ inputs.version-pr || (github.event.pull_request.head.ref == 'changelog/version' && github.event.pull_request.number) || 0 }}
         run: |
-          test "$BUILD" = success && test "$RUNTIME" = success &&
-          test "$PACKAGING" = success && test "$COMPONENTS" = success &&
-          test "$TESTS" = success && test "$WINDOWS" = success
-      - if: github.event_name == 'pull_request' && needs.phar-build.outputs.stale == 'true'
+          set -euo pipefail
+          test "$PACKAGING" = success
+          test "$COMPONENTS" = success
+          test "$TESTS" = success
+          test "$WINDOWS" = success
+          if test "$VERSION_PR" != 0; then
+            test "$CANDIDATE" = success
+            test "$RUNTIME" = success
+          else
+            test "$CANDIDATE" = skipped
+            test "$RUNTIME" = skipped
+          fi
+      - if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/changelog/version' && inputs.version-pr > 0) || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'changelog/version')
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.version-head || github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/changelog/version' && inputs.version-pr > 0) || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'changelog/version')
         uses: actions/download-artifact@v8.0.2
         with:
-          artifact-ids: ${{ needs.phar-build.outputs.artifact }}
+          artifact-ids: ${{ needs.candidate.outputs.artifact }}
           merge-multiple: true
           path: ${{ runner.temp }}/phar
-      - name: Retain Only A Fully Qualified Update
-        if: github.event_name == 'pull_request' && needs.phar-build.outputs.stale == 'true'
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: changelog-update-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/phar/changelog
-          compression-level: 0
-          if-no-files-found: error
-      - name: Require The Refreshed Commit To Pass Before Merge
-        if: github.event_name == 'pull_request' && needs.phar-build.outputs.stale == 'true'
-        run: |
-          echo 'The executable needs the fully qualified update; CI must pass again on the refreshed commit.' >&2
-          exit 1
+      - name: Require Exact Final Head Parity
+        if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/changelog/version' && inputs.version-pr > 0) || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'changelog/version')
+        run: cmp "$RUNNER_TEMP/phar/changelog" dist/changelog
 
   coverage-report:
     name: Line Coverage Report
     needs: [impact, tests]
     if: >-
       ${{ needs.impact.outputs.runtime == 'true' && needs.tests.result == 'success' &&
-          ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+          ((!inputs.version-pr && ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) ||
+           (github.event_name == 'workflow_dispatch' && inputs.version-pr > 0 && github.sha == inputs.version-head)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
 

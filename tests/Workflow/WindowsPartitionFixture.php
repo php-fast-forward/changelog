@@ -42,7 +42,7 @@ final class WindowsPartitionFixture
                     array_filter(array_count_values($partitioned), static fn(int $count): bool => 1 < $count),
                 )], JSON_THROW_ON_ERROR));
         $upload = workflowStep($jobs['tests'], 'Preserve Windows Integration Diagnostics');
-        verifyWorkflow('windows-integration-${{ matrix.shard }}' === $upload['with']['name'],
+        verifyWorkflow('windows-integration-${{ matrix.shard }}-${{ inputs.version-pr || 0 }}' === $upload['with']['name'],
             'Concurrent Windows partitions must preserve separate diagnostic artifacts.');
         $gate = $jobs['windows'];
         $step = workflowStep($gate, 'Require All Platform And Windows Shard Results');
