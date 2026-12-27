@@ -785,7 +785,17 @@ try {
           esac
         }
         BASH);
-    foreach (['valid', 'manual-main-qualified', 'closed', 'fork', 'other-branch', 'stale-base', 'stale-head', 'dispatch-moved', 'new-main'] as $case) {
+    foreach ([
+        'valid',
+        'manual-main-qualified',
+        'closed',
+        'fork',
+        'other-branch',
+        'stale-base',
+        'stale-head',
+        'dispatch-moved',
+        'new-main',
+    ] as $case) {
         $head = str_repeat('a', 40);
         $base = str_repeat('b', 40);
         $snapshot = ['state' => 'closed' === $case ? 'closed' : 'open',
@@ -938,8 +948,10 @@ try {
         str_contains($parity['if'], "github.event.pull_request.head.ref == 'changelog/version'")
             && str_contains($parity['if'], "github.ref == 'refs/heads/changelog/version'")
             && str_contains($parity['run'], 'cmp ')
-            && str_contains(workflowStep($repository['jobs']['refresh-version'], 'Qualify the exact final head explicitly')['run'],
-                'gh workflow run repository-ci.yml --ref changelog/version'),
+            && str_contains(
+                workflowStep($repository['jobs']['refresh-version'], 'Qualify the exact final head explicitly')['run'],
+                'gh workflow run repository-ci.yml --ref changelog/version',
+            ),
         'The final native head requires a real explicitly dispatched CI run and exact compiled parity.',
     );
     foreach ([['push', 'main', '', 17, false],
@@ -958,7 +970,10 @@ try {
             'Only a final managed head requires parity; a main manual bootstrap must qualify its candidate before refresh.');
         ++$assertions;
     }
-    $qualification = workflowStep($repositoryCi['jobs']['compiled'], 'Require Successful Source And Artifact Qualification');
+    $qualification = workflowStep(
+        $repositoryCi['jobs']['compiled'],
+        'Require Successful Source And Artifact Qualification',
+    );
     $qualified = ['CANDIDATE' => 'success', 'RUNTIME' => 'success', 'PACKAGING' => 'success',
         'COMPONENTS' => 'success', 'TESTS' => 'success', 'WINDOWS' => 'success'];
     workflowGuard($qualification['run'], $directory, [...$qualified, 'VERSION_PR' => '1', 'HEAD_BRANCH' => ''], 0);
