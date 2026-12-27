@@ -7,6 +7,7 @@ namespace FastForward\Changelog\Tests\GitHub;
 use FastForward\Changelog\GitHub\GitHubClient;
 use FastForward\Changelog\GitHub\GitHubRetryPolicy;
 use FastForward\Changelog\GitHub\GitHubTransientException;
+use FastForward\Changelog\GitHub\GitPackResponseLimitException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -23,6 +24,7 @@ use Symfony\Contracts\HttpClient\ResponseInterface;
 #[CoversClass(GitHubClient::class)]
 #[UsesClass(GitHubRetryPolicy::class)]
 #[UsesClass(GitHubTransientException::class)]
+#[UsesClass(GitPackResponseLimitException::class)]
 final class GitHubClientTest extends TestCase
 {
     /**

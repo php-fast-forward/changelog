@@ -46,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Generate Dependabot fragments when npm metadata reports the ecosystem as `npm_and_yarn`. ([#108](https://github.com/php-fast-forward/changelog/pull/108))
 - Reduce checkout transfers for tag-based version PRs and their generated feedback while preserving fragment history checks. ([#127](https://github.com/php-fast-forward/changelog/pull/127))
 - Convert Dependabot recovery PR numbers from REST dispatch strings into numeric reusable workflow inputs in the repository caller and distributed consumer example, so recovery reaches the verified fragment generator instead of failing before jobs start. ([#122](https://github.com/php-fast-forward/changelog/pull/122), [#117](https://github.com/php-fast-forward/changelog/issues/117))
+- Retry automatic pull request reference discovery once with a smaller Git blob filter when the filtered response for the original head exceeds 64 MiB. ([#129](https://github.com/php-fast-forward/changelog/pull/129), [#128](https://github.com/php-fast-forward/changelog/issues/128))
 - Retry transient GitHub REST and explicit GraphQL reads with bounded attempts and server delays. ([#105](https://github.com/php-fast-forward/changelog/pull/105))
 - Reduce checkout time for ordinary pull request checks, feedback and Dependabot fragment creation in repositories with large unrelated files. ([#126](https://github.com/php-fast-forward/changelog/pull/126))
 
