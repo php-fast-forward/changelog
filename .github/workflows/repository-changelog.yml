@@ -73,7 +73,7 @@ jobs:
     uses: ./.github/workflows/changelog.yml
     with:
       base-branch: main
-      dependabot-pull-request: ${{ inputs.dependabot-pull-request || 0 }}
+      dependabot-pull-request: ${{ fromJSON(format('{0}', inputs.dependabot-pull-request || 0)) }}
       dependabot-head-sha: ${{ inputs.dependabot-head-sha || '' }}
       managed-branch: changelog/version
       source: tags
