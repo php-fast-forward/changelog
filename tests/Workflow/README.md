@@ -80,3 +80,12 @@ after checkout, preserving the original provenance rejection assertion.
 These checks do not execute GitHub's scheduler, Action runner, token-permission
 model, sticky comment action or required-status settings in a consumer. A pilot
 repository must verify those effective platform behaviors before release.
+
+The lifecycle routing regression executes the actual job conditions for Dependabot
+opened/synchronize/reopened events, ordinary and fork contributions, base pushes,
+manual preparation/recovery, generated-head validation and approved managed merges.
+It rejects accidental suppression of fragment authoring and unintended publication.
+These offline checks cannot override or attest GitHub Actions event policies.
+A live `pull_request_target` startup failure remains an integration failure even
+when every local fixture passes; diagnose it before accepting automatic fragments
+or publication as operational in each consumer.

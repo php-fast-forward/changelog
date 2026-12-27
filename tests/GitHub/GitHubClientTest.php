@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace FastForward\Changelog\Tests\GitHub;
 
 use FastForward\Changelog\GitHub\GitHubClient;
+use FastForward\Changelog\GitHub\GitHubRetryPolicy;
+use FastForward\Changelog\GitHub\GitHubTransientException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\TestWith;
+use PHPUnit\Framework\Attributes\UsesClass;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use Symfony\Component\HttpClient\Exception\JsonException;
@@ -18,8 +21,59 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Symfony\Contracts\HttpClient\ResponseInterface;
 
 #[CoversClass(GitHubClient::class)]
+#[UsesClass(GitHubRetryPolicy::class)]
+#[UsesClass(GitHubTransientException::class)]
 final class GitHubClientTest extends TestCase
 {
+    /**
+     * A bounded retry is limited to safe reads after a transient response.
+     * @param list<string> $headers Synthetic response headers for the failed read.
+     */
+    #[TestWith([[], 1_000_000])]
+    #[TestWith([['Retry-After: 002'], 2_000_000])]
+    #[TestWith([['Retry-After: 000'], 1_000_000])]
+    #[TestWith([['Retry-After: 00030'], 30_000_000])]
+    public function testTransientGitHubReadIsRetriedWithoutReplayingWrites(array $headers, int $delay): void
+    {
+        $delays = [];
+        $policy = new GitHubRetryPolicy(static function (int $delay) use (&$delays): void {
+            $delays[] = $delay;
+        });
+        $http = new MockHttpClient([
+            new MockResponse('', ['http_code' => 503, 'response_headers' => $headers]),
+            new MockResponse('{"id":1}', ['http_code' => 200]),
+            new MockResponse('', ['http_code' => 503]),
+        ]);
+        $client = new GitHubClient($http, retries: $policy);
+        self::assertSame(['id' => 1], $client->request('GET', '/repos/owner/project'));
+        self::assertSame([$delay], $delays);
+
+        try {
+            $client->request('POST', '/repos/owner/project/issues', ['title' => 'Fixture']);
+            self::fail('Expected the transient write failure to be surfaced.');
+        } catch (GitHubTransientException) {
+            self::assertSame([$delay], $delays);
+            self::assertSame(3, $http->getRequestsCount());
+        }
+    }
+
+    /** Unsupported or excessive delays must surface the original failure without a retry. */
+    #[TestWith(['00031'])]
+    #[TestWith(['999999999999999999999999999999'])]
+    #[TestWith(['0.5'])]
+    public function testTransientGitHubReadRejectsUnsupportedRetryDelays(string $header): void
+    {
+        $policy = new GitHubRetryPolicy(static function (): void {
+            self::fail('Expected no retry delay.');
+        });
+        $http = new MockHttpClient(new MockResponse('', [
+            'http_code' => 503,
+            'response_headers' => ['Retry-After: ' . $header],
+        ]));
+        $this->expectException(GitHubTransientException::class);
+        (new GitHubClient($http, retries: $policy))->request('GET', '/repos/owner/project');
+    }
+
     /** Private acquisition authenticates canonical HTTPS only; no token enters the Git protocol body. */
     public function testCommitPackKeepsAuthenticationInHttpHeaders(): void
     {
