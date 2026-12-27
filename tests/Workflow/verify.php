@@ -992,21 +992,61 @@ try {
             ),
         'The final native head requires a real explicitly dispatched CI run and exact compiled parity.',
     );
-    foreach ([['push', 'main', '', 17, false],
-        ['workflow_dispatch', 'main', '', 17, false],
-        ['workflow_dispatch', 'changelog/version', '', 17, true],
-        ['pull_request', 'pull/17/merge', 'changelog/version', 0, true],
-        ['pull_request', 'pull/17/merge', 'feature', 0, false]] as [$event, $ref, $branch, $number, $expected]) {
+    $versionSelectors = [
+        'packaging' => $repositoryCi['jobs']['packaging']['steps'][0]['env']['FF_VERSION'],
+        'compiled' => $repositoryCi['jobs']['compiled']['steps'][0]['env']['VERSION_PR'],
+    ];
+    $paritySelectors = array_filter(
+        $repositoryCi['jobs']['compiled']['steps'],
+        static fn(array $step): bool => isset($step['if']),
+    );
+    verifyWorkflow(
+        3 === count($paritySelectors),
+        'The final-head checkout, download and comparison must each retain a parity selector.',
+    );
+    ++$assertions;
+    foreach ([
+        ['push', 'main', '', 0, 'fixture/consumer', false, false],
+        ['push', 'main', '', 17, 'fixture/consumer', true, false],
+        ['workflow_dispatch', 'main', '', 0, 'fixture/consumer', false, false],
+        ['workflow_dispatch', 'main', '', 17, 'fixture/consumer', true, false],
+        ['workflow_dispatch', 'changelog/version', '', 17, 'fixture/consumer', true, true],
+        ['pull_request', 'pull/17/merge', 'changelog/version', 0, 'fixture/consumer', true, true],
+        ['pull_request', 'pull/17/merge', 'changelog/version', 0, 'fork/consumer', false, false],
+        ['pull_request', 'pull/17/merge', 'feature', 0, 'fixture/consumer', false, false],
+    ] as [$event, $ref, $branch, $number, $headRepository, $versionExpected, $parityExpected]) {
+        $context = json_encode([
+            'github' => ['event_name' => $event, 'ref' => 'refs/heads/' . $ref,
+                'repository' => 'fixture/consumer',
+                'event' => ['pull_request' => ['number' => 17,
+                    'head' => ['ref' => $branch, 'repo' => ['full_name' => $headRepository]]]]],
+            'inputs' => ['version-pr' => $number],
+        ], JSON_THROW_ON_ERROR);
+        foreach ($versionSelectors as $name => $selector) {
+            $evaluated = workflowScriptGuard($feedbackConditionGuard, $directory, [
+                'FF_FEEDBACK_CONTEXT' => $context,
+                'FF_FEEDBACK_CONDITION' => '(' . trim(substr($selector, 3, -2)) . ') > 0',
+            ], [], 0);
+            verifyWorkflow(['eligible' => $versionExpected] === $evaluated['outputs'],
+                'Only an explicit managed operation or same-repository managed PR requires a candidate: ' . $name);
+            ++$assertions;
+        }
         $evaluated = workflowScriptGuard($feedbackConditionGuard, $directory, [
-            'FF_FEEDBACK_CONTEXT' => json_encode([
-                'github' => ['event_name' => $event, 'ref' => 'refs/heads/' . $ref,
-                    'event' => ['pull_request' => ['head' => ['ref' => $branch]]]],
-                'inputs' => ['version-pr' => $number]], JSON_THROW_ON_ERROR),
-            'FF_FEEDBACK_CONDITION' => $parity['if'],
+            'FF_FEEDBACK_CONTEXT' => $context,
+            'FF_FEEDBACK_CONDITION' => $repositoryCi['jobs']['version-proof']['if'],
         ], [], 0);
-        verifyWorkflow(['eligible' => $expected] === $evaluated['outputs'],
-            'Only a final managed head requires parity; a main manual bootstrap must qualify its candidate before refresh.');
+        verifyWorkflow(['eligible' => $versionExpected] === $evaluated['outputs'],
+            'The candidate consumers and native proof must select the same repository-scoped managed operation.');
         ++$assertions;
+        foreach ($paritySelectors as $selector) {
+            $evaluated = workflowScriptGuard($feedbackConditionGuard, $directory, [
+                'FF_FEEDBACK_CONTEXT' => $context,
+                'FF_FEEDBACK_CONDITION' => $selector['if'],
+            ], [], 0);
+            verifyWorkflow(['eligible' => $parityExpected] === $evaluated['outputs'],
+                'Parity checkout, download and comparison require a final managed head from this repository.');
+            ++$assertions;
+        }
     }
     $qualification = workflowStep(
         $repositoryCi['jobs']['compiled'],

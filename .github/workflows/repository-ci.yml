@@ -224,7 +224,7 @@ jobs:
           FF_RESULT: ${{ needs.impact.result }}
           FF_RUNTIME: ${{ needs.impact.outputs.runtime }}
           FF_BUILD: ${{ needs.candidate.result }}
-          FF_VERSION: ${{ inputs.version-pr || (github.event.pull_request.head.ref == 'changelog/version' && github.event.pull_request.number) || 0 }}
+          FF_VERSION: ${{ inputs.version-pr || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'changelog/version' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.number) || 0 }}
         shell: bash
         run: |
           if [[ "$FF_RESULT" != 'success' || ! "$FF_RUNTIME" =~ ^(true|false)$ ]]; then
@@ -600,7 +600,7 @@ jobs:
           COMPONENTS: ${{ needs.component-compatibility.result }}
           TESTS: ${{ needs.tests.result }}
           WINDOWS: ${{ needs.windows.result }}
-          VERSION_PR: ${{ inputs.version-pr || (github.event.pull_request.head.ref == 'changelog/version' && github.event.pull_request.number) || 0 }}
+          VERSION_PR: ${{ inputs.version-pr || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'changelog/version' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.number) || 0 }}
         run: |
           set -euo pipefail
           test "$PACKAGING" = success
@@ -614,19 +614,19 @@ jobs:
             test "$CANDIDATE" = skipped
             test "$RUNTIME" = skipped
           fi
-      - if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/changelog/version' && inputs.version-pr > 0) || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'changelog/version')
+      - if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/changelog/version' && inputs.version-pr > 0) || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'changelog/version' && github.event.pull_request.head.repo.full_name == github.repository)
         uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.version-head || github.event.pull_request.head.sha }}
           persist-credentials: false
-      - if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/changelog/version' && inputs.version-pr > 0) || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'changelog/version')
+      - if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/changelog/version' && inputs.version-pr > 0) || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'changelog/version' && github.event.pull_request.head.repo.full_name == github.repository)
         uses: actions/download-artifact@v8.0.2
         with:
           artifact-ids: ${{ needs.candidate.outputs.artifact }}
           merge-multiple: true
           path: ${{ runner.temp }}/phar
       - name: Require Exact Final Head Parity
-        if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/changelog/version' && inputs.version-pr > 0) || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'changelog/version')
+        if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/changelog/version' && inputs.version-pr > 0) || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'changelog/version' && github.event.pull_request.head.repo.full_name == github.repository)
         run: cmp "$RUNNER_TEMP/phar/changelog" dist/changelog
 
   coverage-report:
