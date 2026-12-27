@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Update dependencies: `league/commonmark`, `rector/rector`, and `symplify/easy-coding-standard`. ([#111](https://github.com/php-fast-forward/changelog/pull/111), @dependabot[bot])
 - Update CI dependencies: `marocchino/sticky-pull-request-comment` to 4.0.2 and `stefanzweifel/git-auto-commit-action` to 7.3.1. ([#112](https://github.com/php-fast-forward/changelog/pull/112), @dependabot[bot])
+- build(deps): bump the github-actions group with 2 updates
+
+  Update dependencies: `actions/create-github-app-token`, `shivammathur/setup-php`.
+
+  ([#121](https://github.com/php-fast-forward/changelog/pull/121), @dependabot[bot])
 
 ### Fixed
 
