@@ -89,3 +89,7 @@ These offline checks cannot override or attest GitHub Actions event policies.
 A live `pull_request_target` startup failure remains an integration failure even
 when every local fixture passes; diagnose it before accepting automatic fragments
 or publication as operational in each consumer.
+
+Recovery caller fixtures evaluate the actual numeric `with` expression using both
+number and string-valued REST dispatch inputs. They reject forwarding a numeric
+string to a reusable number input, which GitHub rejects before scheduling jobs.

@@ -29,6 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   ([#121](https://github.com/php-fast-forward/changelog/pull/121), @dependabot[bot])
 
+- build(deps-dev): bump the composer-development group across 1 directory with 3 updates
+
+  Update dependencies: `league/commonmark`, `rector/rector`, `symplify/easy-coding-standard`.
+
+  ([#124](https://github.com/php-fast-forward/changelog/pull/124), @dependabot[bot])
+
 ### Fixed
 
 - Exercise the actual automatic lifecycle job conditions in regression fixtures, including Dependabot fragment creation, read-only contribution checks, generated-head validation and approved publication routing. Distinguish local routing evidence from consumer Actions event-policy authorization. ([#105](https://github.com/php-fast-forward/changelog/pull/105))
@@ -36,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Confirm version PR updates after one read of their previous fields and report sanitized field names without repeating a write or replacing competing edits. ([#115](https://github.com/php-fast-forward/changelog/pull/115), [#114](https://github.com/php-fast-forward/changelog/issues/114))
 - Provide a default-branch dispatch to recover a missing Dependabot fragment when the privileged PR event cannot start. Recovery verifies the exact PR head and signed bot metadata and leaves the contribution check required. ([#118](https://github.com/php-fast-forward/changelog/pull/118))
 - Generate Dependabot fragments when npm metadata reports the ecosystem as `npm_and_yarn`. ([#108](https://github.com/php-fast-forward/changelog/pull/108))
+- Convert Dependabot recovery PR numbers from REST dispatch strings into numeric reusable workflow inputs in the repository caller and distributed consumer example, so recovery reaches the verified fragment generator instead of failing before jobs start. ([#122](https://github.com/php-fast-forward/changelog/pull/122), [#117](https://github.com/php-fast-forward/changelog/issues/117))
 - Retry transient GitHub REST and explicit GraphQL reads with bounded attempts and server delays. ([#105](https://github.com/php-fast-forward/changelog/pull/105))
 
 ## [0.7.1] - 2026-11-16
