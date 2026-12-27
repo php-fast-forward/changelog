@@ -68,7 +68,15 @@ final readonly class AutomationRunner implements AutomationRunnerInterface
             'include-dev',
             'include-actions',
         ],
-        'version' => ['base-branch', 'managed-branch', 'automation-actor', 'title', 'dry-run'],
+        'version' => [
+            'base-branch',
+            'managed-branch',
+            'automation-actor',
+            'title',
+            'dry-run',
+            'pull-request',
+            'expected-head-sha',
+        ],
         'publish' => [
             'target-sha',
             'pull-request',
@@ -333,6 +341,8 @@ final readonly class AutomationRunner implements AutomationRunnerInterface
             $this->text($inputs, 'automation-actor', 'github-actions[bot]'),
             $this->text($inputs, 'title', 'chore(release): {repository} v{current_version} → v{next_version}'),
             $this->boolean($inputs, 'dry-run'),
+            '' === $this->text($inputs, 'pull-request') ? null : $this->number($inputs, 'pull-request'),
+            $this->text($inputs, 'expected-head-sha'),
         );
         $result = $this->versions->synchronize($options, $input);
         $this->assertStatus($result->status, $result->diagnostics);

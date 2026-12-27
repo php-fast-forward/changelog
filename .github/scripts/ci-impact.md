@@ -39,7 +39,10 @@ runs, missing identities or failed comparisons choose full validation.
 If the helper itself fails or omits an output, dependent jobs fail their first
 step. Repair the classifier or Git checkout and rerun the workflow; never edit
 the outputs to obtain a passing required context. Contribution and exact version
-transaction checks remain independent of this classifier.
+transaction checks remain independent of this classifier. Compiling the PHAR is
+also independent: only an open managed version PR with native exact-head ownership
+proof can enter the build. Full source validation on main or an ordinary PR never
+authorizes a build; its packaging fixtures use the tracked executable.
 
 Verify locally with `node --test tests/Workflow/ci-impact.test.mjs` and
 `composer test:workflows`, then actionlint the three repository workflows.

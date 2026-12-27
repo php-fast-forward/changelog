@@ -65,51 +65,62 @@ backend. The PHAR supplies neither an interpreter, extensions nor Git.
 
 ## Qualification and guarded refresh
 
-`repository-ci.yml` builds once and downloads the producer's exact artifact ID
-for PHP 8.3 on Linux, ARM and Windows, plus PHP 8.4/8.5 on Linux. Source quality, integration/component
-checks and fresh Composer local/global packaging remain independent checks.
-Packaging can place the candidate only in its disposable archive copy, so a
-runtime PR can qualify new bytes before refreshing its tracked executable.
-Source service tests use the development graph; the compiled CLI
-must ignore modifications to the package's external source and autoloader.
+`repository-ci.yml` compiles only for an open, native-verified managed version
+PR in this repository. Ordinary source PRs, main pushes and manual runs without
+that PR retain source quality, integration/component and fresh Composer packaging
+gates, using the tracked executable as the consumer fixture. They neither compile
+nor refresh it. Source service tests still use the complete development graph.
 
-Only after all source, runtime and packaging gates pass does CI expose the
-qualified producer artifact ID. On source PRs, a stale candidate becomes an
-update artifact and parity stays red until refresh and another successful run.
-Editorial PRs use the existing trusted impact classifier to skip the build.
+After main's source gates pass, the lifecycle uses its trusted source CLI to
+prepare the signed `changelog/version` transaction with the existing executable.
+This bootstrap permits qualification without requiring an up-to-date PHAR to
+execute the new source workflow. A retry on the same source base first verifies
+the existing managed head through native signed ownership/status proof and reuses
+its exact PR/head outputs without running the writer. This preserves an executable
+already refreshed in that PR instead of replacing it with main's earlier bytes.
+A genuinely newer source base still requires normal planning and qualification.
+Before compilation, the qualification verifies
+current main, the open PR's repository/branch/base/head and native signed Bot
+ownership, plan hashes, modes and permitted scope. It executes this verification
+from the immutable main source checkout, with the PR checkout used as data.
 
-On main, the qualified artifact is passed as data to the existing native version
-Action with `base-ref` equal to the immutable event SHA and `generated-files`
-selecting `dist/changelog`. History, fragment deletions and executable therefore
-share one signed native version commit/PR. An obsolete main run skips before
-writing; a later race is rejected by the existing planner/preflight. Explicit
-feedback validates the actual resulting head. The lifecycle facade keeps
-preparation disabled and uses the same generated-file policy for publication.
-The existing `changelog/version` branch remains the single managed release line.
-Preparation may migrate an older history-only transaction only after proving its
-signed Bot ownership, exact scope and otherwise identical policy. When migrating
-to tags with generated outputs, preparation may also prove the older auto-source,
-history-only transaction; reference resolution and all other settings must match.
-This exception does not authorize arbitrary source-policy changes. The replacement
-uses the current generated-file policy and a non-forced descendant update, preserving
-existing PR identity and commit history. Publication never accepts the legacy policy.
-Existing alternate branches and PRs are not closed or removed automatically.
+The producer builds once per qualification. Its exact artifact ID is downloaded
+for PHP 8.3 on Linux, ARM and Windows, plus PHP 8.4/8.5 on Linux, and fresh
+local/global Composer consumer installations. Only successful source, runtime
+and packaging gates expose that artifact to the writer. The writer checks out
+the same immutable main base, stages only the executable and invokes the native
+source CLI again. It verifies the existing signed transaction before creating a
+signed descendant with history, fragment deletions and executable hashes in the
+same plan, preserving the PR identity. Superseded bases and unowned heads fail
+without overwriting them. Refresh passes the expected PR number and head into
+the native writer, which refuses a missing, closed or replaced PR before planning
+or mutation and rechecks that identity before writes. A bound refresh never creates
+a replacement PR. GitHub does not provide an atomic PR-state/ref transaction; a
+closure after the last check can still produce a reported conflict without granting
+creation authority. Publication keeps the same generated-file policy.
 
-`repository-phar-refresh.yml` follows the same data-only writer pattern as Code
-Standards. Its trusted workflow definition checks the original repository,
-source SHA, branch and still-open PR, downloads only the qualified update from
-that run, then uses the existing repository-scoped App/environment and the
-marketplace autocommit Action to replace `dist/changelog` only. It does not run
-consumer PHP, install dependencies, merge, tag or release. A changed/closed PR,
-source-head mismatch or failed qualification prevents refresh. No credentials,
-repository settings, protection rules or release channel are created here.
+The final managed head receives an explicit `workflow_dispatch` of repository
+Tests on `changelog/version`, binding its PR number, base and head. This produces
+real checks on that ref even when the writer uses `GITHUB_TOKEN`, whose writes
+need not trigger pull-request events. The native guard runs again, then a fresh
+build and platform/packaging/source gates verify the final head; compiled parity
+must match its tracked bytes before approval. A direct pull-request event for the managed branch must pass the same native
+proof, build qualification and parity; ordinary PR events never compile. Main's bootstrap and
+candidate workflow checks do not stand in for that final-head CI run. Dispatching
+the managed branch with default or incomplete qualification inputs fails the
+compiled gate rather than reporting source-only validation as release qualification.
+Qualifier concurrency groups include their parent run identity and remain separate
+from source validation, so a subsequent main push cannot cancel them or be cancelled
+by them. Freshness checks still reject qualification superseded by a new main.
 
-The composite Action smoke has a separate PR-only workflow. It executes the
-tracked executable at the same immutable PR head; the required compiled parity
-gate rejects that head if its bytes differ from the qualified candidate. Both
-checks must pass on the same head. Main/manual qualification keeps the source,
-PHAR and packaging checks, without running a PR Action in the default-branch
-cache scope. No second build or cross-workflow artifact polling is needed.
+The former App/autocommit source-PR refresh workflow is removed. There is no
+unsigned executable commit, new credential or environment requirement. Dispatch
+uses the existing workflow token with job-local `actions: write`. The PR-only
+composite Action smoke continues exercising the tracked executable; managed
+release approval additionally requires the final compiled parity check. PR-only Action/contribution workflows are not implicitly retriggered by these
+Bot writes; final runtime/packaging/source checks come from the explicit Tests
+run, and the native feedback publishes its own exact-head status. Public
+consumer Actions and reusable workflows retain their existing contracts.
 
 ## Distribution and GitHub Actions
 

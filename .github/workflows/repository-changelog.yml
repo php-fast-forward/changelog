@@ -34,6 +34,7 @@ jobs:
       contents: read
       actions: read
       pull-requests: write
+      issues: read
     uses: ./.github/workflows/repository-ci.yml
 
   check:
@@ -103,8 +104,8 @@ jobs:
       group: changelog-${{ github.repository }}-main
       cancel-in-progress: false
     outputs:
-      pull-request: ${{ steps.version.outputs.pull-request }}
-      head-sha: ${{ steps.version.outputs.head-sha }}
+      pull-request: ${{ steps.existing.outputs.pull-request || steps.version.outputs.pull-request }}
+      head-sha: ${{ steps.existing.outputs.head-sha || steps.version.outputs.head-sha }}
     permissions:
       contents: write
       pull-requests: write
@@ -132,40 +133,170 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Require the successful qualification's artifact identity
-        if: steps.base.outputs.current == 'true'
-        env:
-          QUALIFIED_ARTIFACT: ${{ needs.quality.outputs.artifact }}
-        run: test -n "$QUALIFIED_ARTIFACT"
       - if: steps.base.outputs.current == 'true'
-        uses: actions/download-artifact@v8.0.2
+        uses: shivammathur/setup-php@2.41.0
         with:
-          artifact-ids: ${{ needs.quality.outputs.artifact }}
-          merge-multiple: true
-          path: ${{ runner.temp }}/phar
-      - name: Stage the qualified executable as data
+          php-version: '8.3'
+          tools: composer:v2
+          coverage: none
+      - if: steps.base.outputs.current == 'true'
+        run: composer install --no-plugins --no-scripts --prefer-dist --no-interaction --no-progress
+      - name: Reuse the exact signed version on the same source base
         if: steps.base.outputs.current == 'true'
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FF_CHANGELOG_TOKEN: ${{ github.token }}
+          FF_REPOSITORY: ${{ github.repository }}
+          FF_BASE: ${{ github.sha }}
+          FF_ACTOR: ${{ vars.CHANGELOG_AUTOMATION_ACTOR || 'github-actions[bot]' }}
         run: |
-          test -f dist/changelog && test ! -L dist && test ! -L dist/changelog
-          test -f "$RUNNER_TEMP/phar/changelog" && test ! -L "$RUNNER_TEMP/phar/changelog"
-          install -m 755 "$RUNNER_TEMP/phar/changelog" dist/changelog
-      - name: Prepare the version with the qualified executable
-        if: steps.base.outputs.current == 'true'
+          set -euo pipefail
+          owner="${FF_REPOSITORY%%/*}"
+          prs=$(gh api "repos/$FF_REPOSITORY/pulls?state=open&head=$owner%3Achangelog%2Fversion")
+          count=$(jq -r 'length' <<< "$prs")
+          test "$count" -le 1
+          if test "$count" = 0; then
+            exit 0
+          fi
+          jq -e --arg repo "$FF_REPOSITORY" '.[] | .state == "open" and .base.ref == "main" and .head.ref == "changelog/version" and .head.repo.full_name == $repo' <<< "$prs"
+          number=$(jq -r '.[0].number' <<< "$prs")
+          head=$(jq -r '.[0].head.sha' <<< "$prs")
+          [[ "$number" =~ ^[1-9][0-9]*$ && "$head" =~ ^[0-9a-f]{40}$ ]]
+          git fetch --no-tags origin "$head"
+          message=$(git log -1 --format=%B "$head")
+          base=$(sed -n 's/^Changelog-Base: //p' <<< "$message")
+          if test "$base" != "$FF_BASE"; then
+            exit 0
+          fi
+          project="$RUNNER_TEMP/changelog-existing-version"
+          test ! -e "$project"
+          git worktree add --detach "$project" "$head"
+          trap 'git worktree remove --force "$project"' EXIT
+          php bin/changelog github pr-status --cwd="$project" --repository="$FF_REPOSITORY" \
+            --pull-request="$number" --expected-head-sha="$head" --since="$FF_BASE" \
+            --base-branch=main --managed-branch=changelog/version --source=tags \
+            --generated-files='["dist/changelog"]' --resolve-pull-requests=true \
+            --automation-actor="$FF_ACTOR" --publish-status=false > "$RUNNER_TEMP/existing-version.json"
+          jq -e --arg head "$head" --arg base "$FF_BASE" \
+            '.status == "valid" and .kind == "managed-version" and .head_sha == $head and .base_sha == $base' "$RUNNER_TEMP/existing-version.json"
+          echo "pull-request=$number" >> "$GITHUB_OUTPUT"
+          echo "head-sha=$head" >> "$GITHUB_OUTPUT"
+          echo reused=true >> "$GITHUB_OUTPUT"
+      - name: Prepare the signed version PR without compiling
+        if: steps.base.outputs.current == 'true' && steps.existing.outputs.reused != 'true'
         id: version
-        uses: ./.github/actions/version
-        with:
-          base-branch: main
-          base-ref: ${{ github.sha }}
-          managed-branch: changelog/version
-          source: tags
-          generated-files: '["dist/changelog"]'
-          resolve-pull-requests: true
-          title: 'chore(release): fast-forward/changelog v{current_version} → v{next_version}'
-          automation-actor: ${{ vars.CHANGELOG_AUTOMATION_ACTOR || 'github-actions[bot]' }}
-          token: ${{ secrets.CHANGELOG_TOKEN || github.token }}
-  feedback:
+        env:
+          FF_CHANGELOG_TOKEN: ${{ secrets.CHANGELOG_TOKEN || github.token }}
+          FF_REPOSITORY: ${{ github.repository }}
+          FF_BASE: ${{ github.sha }}
+          FF_ACTOR: ${{ vars.CHANGELOG_AUTOMATION_ACTOR || 'github-actions[bot]' }}
+        run: |
+          php bin/changelog github version --repository="$FF_REPOSITORY" --base-ref="$FF_BASE" \
+            --base-branch=main --managed-branch=changelog/version --source=tags \
+            --generated-files='["dist/changelog"]' --resolve-pull-requests=true \
+            --title='chore(release): fast-forward/changelog v{current_version} → v{next_version}' \
+            --automation-actor="$FF_ACTOR" --dry-run=false
+
+  qualify-version:
     needs: version
     if: needs.version.outputs.pull-request != '' && needs.version.outputs.head-sha != ''
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+      issues: read
+    uses: ./.github/workflows/repository-ci.yml
+    with:
+      version-pr: ${{ fromJSON(needs.version.outputs.pull-request) }}
+      version-head: ${{ needs.version.outputs.head-sha }}
+      version-base: ${{ github.sha }}
+
+  refresh-version:
+    needs: [version, qualify-version]
+    if: needs.qualify-version.outputs.artifact != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: changelog-${{ github.repository }}-main
+      cancel-in-progress: false
+    outputs:
+      pull-request: ${{ steps.version.outputs.pull-request }}
+      head-sha: ${{ steps.version.outputs.head-sha }}
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: shivammathur/setup-php@2.41.0
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          coverage: none
+      - run: composer install --no-plugins --no-scripts --prefer-dist --no-interaction --no-progress
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          artifact-ids: ${{ needs.qualify-version.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/phar
+      - name: Require the original qualified PR snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FF_PR: ${{ needs.version.outputs.pull-request }}
+          FF_HEAD: ${{ needs.version.outputs.head-sha }}
+          FF_BASE: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/pulls/$FF_PR" | jq -e --arg head "$FF_HEAD" --arg base "$FF_BASE" --arg repo "$GH_REPO" \
+            '.state == "open" and .head.sha == $head and .base.sha == $base and .head.ref == "changelog/version" and .head.repo.full_name == $repo'
+      - name: Stage the qualified executable as data
+        run: |
+          set -euo pipefail
+          test -f dist/changelog
+          test ! -L dist
+          test ! -L dist/changelog
+          test -f "$RUNNER_TEMP/phar/changelog"
+          test ! -L "$RUNNER_TEMP/phar/changelog"
+          install -m 755 "$RUNNER_TEMP/phar/changelog" dist/changelog
+      - name: Refresh the same signed version transaction
+        id: version
+        env:
+          FF_CHANGELOG_TOKEN: ${{ secrets.CHANGELOG_TOKEN || github.token }}
+          FF_REPOSITORY: ${{ github.repository }}
+          FF_BASE: ${{ github.sha }}
+          FF_PR: ${{ needs.version.outputs.pull-request }}
+          FF_HEAD: ${{ needs.version.outputs.head-sha }}
+          FF_ACTOR: ${{ vars.CHANGELOG_AUTOMATION_ACTOR || 'github-actions[bot]' }}
+        run: |
+          php bin/changelog github version --pull-request="$FF_PR" --expected-head-sha="$FF_HEAD" --repository="$FF_REPOSITORY" --base-ref="$FF_BASE" \
+            --base-branch=main --managed-branch=changelog/version --source=tags \
+            --generated-files='["dist/changelog"]' --resolve-pull-requests=true \
+            --title='chore(release): fast-forward/changelog v{current_version} → v{next_version}' \
+            --automation-actor="$FF_ACTOR" --dry-run=false
+      - name: Qualify the exact final head explicitly
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FF_PR: ${{ steps.version.outputs.pull-request }}
+          FF_ORIGINAL_PR: ${{ needs.version.outputs.pull-request }}
+          FF_HEAD: ${{ steps.version.outputs.head-sha }}
+          FF_BASE: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$FF_PR" = "$FF_ORIGINAL_PR"
+          test -n "$FF_HEAD"
+          gh workflow run repository-ci.yml --ref changelog/version \
+            -f version-pr="$FF_PR" -f version-head="$FF_HEAD" -f version-base="$FF_BASE"
+  feedback:
+    needs: refresh-version
+    if: needs.refresh-version.outputs.pull-request != '' && needs.refresh-version.outputs.head-sha != ''
     permissions:
       contents: read
       pull-requests: write
@@ -173,8 +304,8 @@ jobs:
       statuses: write
     uses: ./.github/workflows/changelog-pr-status.yml
     with:
-      pull-request: ${{ fromJSON(needs.version.outputs.pull-request) }}
-      head-sha: ${{ needs.version.outputs.head-sha }}
+      pull-request: ${{ fromJSON(needs.refresh-version.outputs.pull-request) }}
+      head-sha: ${{ needs.refresh-version.outputs.head-sha }}
       base-sha: ${{ github.sha }}
       base-branch: main
       managed-branch: changelog/version
