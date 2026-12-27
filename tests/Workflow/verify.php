@@ -266,6 +266,12 @@ verifyWorkflow(
         && '${{ needs.candidate.outputs.artifact }}' === $repositoryCi['jobs']['compiled']['outputs']['artifact']
         && str_contains($nativeVersion['run'], 'php bin/changelog github version')
         && str_contains($nativeVersion['run'], '--generated-files=')
+        && str_contains($nativeVersion['if'], "steps.existing.outputs.reused != 'true'")
+        && str_contains($repository['jobs']['version']['outputs']['head-sha'], 'steps.existing.outputs.head-sha')
+        && str_contains(
+            workflowStep($repository['jobs']['refresh-version'], 'Refresh the same signed version transaction')['run'],
+            '--pull-request="$FF_PR" --expected-head-sha="$FF_HEAD"',
+        )
         && 'version' === $repository['jobs']['qualify-version']['needs']
         && ['version', 'qualify-version'] === $repository['jobs']['refresh-version']['needs']
         && '${{ needs.refresh-version.outputs.head-sha }}' === $repository['jobs']['feedback']['with']['head-sha']
@@ -845,6 +851,77 @@ try {
       (template, ...values) => template.replace(/\{(\d+)\}/g, (_, index) => String(values[Number(index)])),
     ));
     JS_WRAP;
+    $reuse = workflowStep($repository['jobs']['version'], 'Reuse the exact signed version on the same source base');
+    $filesystem->dumpFile($directory . '/daemon-mock', <<<'BASH'
+        gh() { printf '%s\n' "$FF_EXISTING_PRS"; }
+        git() {
+          printf 'git %s\n' "$*" >> "$FF_REUSE_OPERATIONS"
+          case "$1" in
+            fetch) return 0 ;;
+            log) printf 'Changelog-Base: %s\n' "$FF_EXISTING_BASE" ;;
+            worktree) return 0 ;;
+            *) return 71 ;;
+          esac
+        }
+        php() {
+          [[ "$1 $2 $3" == 'bin/changelog github pr-status' ]] || return 72
+          printf 'proof\n' >> "$FF_REUSE_OPERATIONS"
+          printf '%s\n' "$FF_EXISTING_PROOF"
+        }
+        BASH);
+    foreach (['absent', 'bootstrap', 'refreshed', 'new-base', 'unowned', 'obsolete', 'duplicate', 'fork'] as $case) {
+        $head = str_repeat('a', 40);
+        $base = str_repeat('b', 40);
+        $pr = ['number' => 17, 'state' => 'open', 'base' => ['ref' => 'main'],
+            'head' => ['ref' => 'changelog/version', 'sha' => $head,
+                'repo' => ['full_name' => 'fork' === $case ? 'other/repo' : 'fixture/consumer']]];
+        $proofResult = ['status' => 'obsolete' === $case ? 'obsolete' : 'valid',
+            'kind' => 'unowned' === $case ? 'ordinary' : 'managed-version', 'head_sha' => $head, 'base_sha' => $base];
+        $operations = $directory . '/reuse-' . $case;
+        $output = workflowGuard($reuse['run'], $directory, [
+            'FF_REPOSITORY' => 'fixture/consumer', 'FF_BASE' => $base, 'FF_ACTOR' => 'github-actions[bot]',
+            'RUNNER_TEMP' => $directory, 'FF_REUSE_OPERATIONS' => $operations,
+            'FF_EXISTING_BASE' => 'new-base' === $case ? str_repeat('c', 40) : $base,
+            'FF_EXISTING_PRS' => json_encode(
+                'absent' === $case ? [] : ('duplicate' === $case ? [$pr, $pr] : [$pr]),
+                JSON_THROW_ON_ERROR,
+            ),
+            'FF_EXISTING_PROOF' => json_encode($proofResult, JSON_THROW_ON_ERROR),
+        ], in_array($case, ['unowned', 'obsolete', 'duplicate', 'fork'], true) ? 1 : 0);
+        $reused = in_array($case, ['bootstrap', 'refreshed'], true);
+        verifyWorkflow($reused ? str_contains($output, "pull-request=17\nhead-sha=$head\nreused=true") : '' === $output,
+            'A retry reuses the exact native-owned head on the same base without a version write: ' . $case);
+        verifyWorkflow(!is_file($operations) || !str_contains(file_get_contents($operations), 'push'),
+            'Bootstrap inspection must never mutate the managed ref.');
+        $assertions += 2;
+    }
+    $filesystem->remove($directory . '/daemon-mock');
+    foreach (['true' => false, 'false' => true] as $reused => $prepareExpected) {
+        $evaluated = workflowScriptGuard($feedbackConditionGuard, $directory, [
+            'FF_FEEDBACK_CONTEXT' => json_encode(['steps' => [
+                'base' => ['outputs' => ['current' => 'true']], 'existing' => ['outputs' => ['reused' => $reused]],
+            ]], JSON_THROW_ON_ERROR),
+            'FF_FEEDBACK_CONDITION' => $nativeVersion['if'],
+        ], [], 0);
+        verifyWorkflow(['eligible' => $prepareExpected] === $evaluated['outputs'],
+            'A verified existing version head must bypass bootstrap writing on retry.');
+        ++$assertions;
+    }
+    verifyWorkflow(1 === preg_match('/\$\{\{ (inputs\.version-pr.*?) \}\}$/',
+        $repositoryCi['concurrency']['group'], $phaseMatch),
+        'Reusable qualification must have its own phase in the concurrency group.');
+    foreach ([[0, 100, 'source'], [17, 100, 'version-100'], [17, 101, 'version-101']] as [$number, $run, $phase]) {
+        $evaluated = workflowScriptGuard($feedbackConditionGuard, $directory, [
+            'FF_FEEDBACK_CONTEXT' => json_encode([
+                'inputs' => ['version-pr' => $number], 'github' => ['run_id' => $run]],
+                JSON_THROW_ON_ERROR,
+            ),
+            'FF_FEEDBACK_CONDITION' => '(' . $phaseMatch[1] . ') == ' . json_encode($phase, JSON_THROW_ON_ERROR),
+        ], [], 0);
+        verifyWorkflow(['eligible' => true] === $evaluated['outputs'],
+            'A later source run must not cancel a qualifier from another parent run.');
+        ++$assertions;
+    }
     // Execute actual lifecycle selectors: successful service tests cannot detect a disabled event route.
     $lifecycleSnapshot = [
         'cancelled' => false,
@@ -1052,10 +1129,10 @@ try {
         $repositoryCi['jobs']['compiled'],
         'Require Successful Source And Artifact Qualification',
     );
-    $qualified = ['CANDIDATE' => 'success', 'RUNTIME' => 'success', 'PACKAGING' => 'success',
+    $qualified = ['MANAGED_DISPATCH' => 'false', 'CANDIDATE' => 'success', 'RUNTIME' => 'success', 'PACKAGING' => 'success',
         'COMPONENTS' => 'success', 'TESTS' => 'success', 'WINDOWS' => 'success'];
     workflowGuard($qualification['run'], $directory, [...$qualified, 'VERSION_PR' => '1', 'HEAD_BRANCH' => ''], 0);
-    foreach (array_keys($qualified) as $gate) {
+    foreach (array_diff(array_keys($qualified), ['MANAGED_DISPATCH']) as $gate) {
         workflowGuard($qualification['run'], $directory,
             [...$qualified, 'VERSION_PR' => '1', 'HEAD_BRANCH' => '', $gate => 'failure'], 1);
         ++$assertions;
@@ -1064,6 +1141,12 @@ try {
         [...$qualified, 'CANDIDATE' => 'skipped', 'RUNTIME' => 'skipped', 'VERSION_PR' => '0', 'HEAD_BRANCH' => 'feature'], 0);
     workflowGuard($qualification['run'], $directory,
         [...$qualified, 'CANDIDATE' => 'skipped', 'RUNTIME' => 'skipped', 'VERSION_PR' => '17', 'HEAD_BRANCH' => 'changelog/version'], 1);
+    workflowGuard($qualification['run'], $directory,
+        [...$qualified, 'MANAGED_DISPATCH' => 'true', 'VERSION_PR' => '0',
+            'CANDIDATE' => 'skipped', 'RUNTIME' => 'skipped'], 1);
+    workflowGuard($qualification['run'], $directory,
+        [...$qualified, 'MANAGED_DISPATCH' => 'true', 'VERSION_PR' => '17'], 0);
+    $assertions += 2;
     foreach (['valid', 'invalid', 'obsolete', ''] as $status) {
         foreach (['always', 'on-failure', 'never'] as $mode) {
             foreach ([false, true] as $cancelled) {

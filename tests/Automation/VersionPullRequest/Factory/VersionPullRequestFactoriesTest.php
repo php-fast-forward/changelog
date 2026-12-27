@@ -18,6 +18,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(VersionPullRequestInput::class)]
 #[CoversClass(VersionPullRequestResult::class)]
 #[UsesClass(VersionPullRequestException::class)]
+#[UsesClass(\FastForward\Changelog\Automation\Policy\GitHubEvidence::class)]
 final class VersionPullRequestFactoriesTest extends TestCase
 {
     #[Test]
@@ -53,6 +54,31 @@ final class VersionPullRequestFactoriesTest extends TestCase
         self::assertSame(['maintenance'], $value->diagnostics);
         self::assertNull((new VersionPullRequestResult('none'))->prNumber);
         self::assertSame('diagnostic', (new VersionPullRequestException('diagnostic'))->getMessage());
+    }
+
+    /** A qualification is usable only as an explicit PR and immutable-head pair. */
+    #[Test]
+    #[TestWith([null, 'a'])]
+    #[TestWith([0, ''])]
+    #[TestWith([-1, ''])]
+    #[TestWith([7, ''])]
+    #[TestWith([7, 'main'])]
+    public function rejectsIncompleteRefreshBinding(?int $number, string $head): void
+    {
+        $this->expectException(VersionPullRequestException::class);
+        (new VersionPullRequestInputFactory())->create(expectedPullRequest: $number, expectedHeadSha: $head);
+    }
+
+    /** The optional bound operation preserves the exact qualified identity without changing ordinary defaults. */
+    #[Test]
+    public function retainsQualifiedRefreshBinding(): void
+    {
+        $factory = new VersionPullRequestInputFactory();
+        self::assertNull($factory->create()->expectedPullRequest);
+        self::assertSame('', $factory->create()->expectedHeadSha);
+        $input = $factory->create(expectedPullRequest: 7, expectedHeadSha: str_repeat('a', 40));
+        self::assertSame(7, $input->expectedPullRequest);
+        self::assertSame(str_repeat('a', 40), $input->expectedHeadSha);
     }
 
     /** Templates have a separate finite bound; final rendering still applies the ordinary PR title limit. */

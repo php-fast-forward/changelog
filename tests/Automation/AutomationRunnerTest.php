@@ -452,6 +452,25 @@ final class AutomationRunnerTest extends TestCase
         );
     }
 
+    /** Version refresh forwards the optional existing-PR/head binding to the native writer. */
+    #[Test]
+    public function versionForwardsQualifiedRefreshIdentity(): void
+    {
+        $input = new VersionPullRequestInput(expectedPullRequest: 7, expectedHeadSha: $this->sha());
+        $versionInputs = $this->createMock(VersionPullRequestInputFactoryInterface::class);
+        $versionInputs->expects(self::once())->method('create')->with(
+            'main', 'changelog/version', 'github-actions[bot]',
+            'chore(release): {repository} v{current_version} → v{next_version}', false, 7, $this->sha(),
+        )->willReturn($input);
+        $versions = $this->createMock(VersionPullRequestServiceInterface::class);
+        $versions->expects(self::once())->method('synchronize')->with($this->options(), $input)->willReturn(
+            new VersionPullRequestResult('unchanged', 7, headSha: $this->sha()),
+        );
+        self::assertSame('unchanged', $this->runner(compact('versionInputs', 'versions'))->run(
+            'version', ['pull-request' => '7', 'expected-head-sha' => $this->sha()],
+        )['status']);
+    }
+
     #[Test]
     #[TestWith(['TRUE'])]
     #[TestWith(['0'])]

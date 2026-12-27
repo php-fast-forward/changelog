@@ -74,7 +74,12 @@ nor refresh it. Source service tests still use the complete development graph.
 After main's source gates pass, the lifecycle uses its trusted source CLI to
 prepare the signed `changelog/version` transaction with the existing executable.
 This bootstrap permits qualification without requiring an up-to-date PHAR to
-execute the new source workflow. Before compilation, the qualification verifies
+execute the new source workflow. A retry on the same source base first verifies
+the existing managed head through native signed ownership/status proof and reuses
+its exact PR/head outputs without running the writer. This preserves an executable
+already refreshed in that PR instead of replacing it with main's earlier bytes.
+A genuinely newer source base still requires normal planning and qualification.
+Before compilation, the qualification verifies
 current main, the open PR's repository/branch/base/head and native signed Bot
 ownership, plan hashes, modes and permitted scope. It executes this verification
 from the immutable main source checkout, with the PR checkout used as data.
@@ -87,7 +92,12 @@ the same immutable main base, stages only the executable and invokes the native
 source CLI again. It verifies the existing signed transaction before creating a
 signed descendant with history, fragment deletions and executable hashes in the
 same plan, preserving the PR identity. Superseded bases and unowned heads fail
-without overwriting them. Publication keeps the same generated-file policy.
+without overwriting them. Refresh passes the expected PR number and head into
+the native writer, which refuses a missing, closed or replaced PR before planning
+or mutation and rechecks that identity before writes. A bound refresh never creates
+a replacement PR. GitHub does not provide an atomic PR-state/ref transaction; a
+closure after the last check can still produce a reported conflict without granting
+creation authority. Publication keeps the same generated-file policy.
 
 The final managed head receives an explicit `workflow_dispatch` of repository
 Tests on `changelog/version`, binding its PR number, base and head. This produces
@@ -96,7 +106,12 @@ need not trigger pull-request events. The native guard runs again, then a fresh
 build and platform/packaging/source gates verify the final head; compiled parity
 must match its tracked bytes before approval. A direct pull-request event for the managed branch must pass the same native
 proof, build qualification and parity; ordinary PR events never compile. Main's bootstrap and
-candidate workflow checks do not stand in for that final-head CI run.
+candidate workflow checks do not stand in for that final-head CI run. Dispatching
+the managed branch with default or incomplete qualification inputs fails the
+compiled gate rather than reporting source-only validation as release qualification.
+Qualifier concurrency groups include their parent run identity and remain separate
+from source validation, so a subsequent main push cannot cancel them or be cancelled
+by them. Freshness checks still reject qualification superseded by a new main.
 
 The former App/autocommit source-PR refresh workflow is removed. There is no
 unsigned executable commit, new credential or environment requirement. Dispatch

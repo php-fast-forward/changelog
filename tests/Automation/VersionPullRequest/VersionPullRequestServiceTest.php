@@ -49,6 +49,56 @@ final class VersionPullRequestServiceTest extends TestCase
 {
     use PolicyFixtureTrait;
 
+    /** A refresh cannot create a substitute if its original PR vanished or the qualified identity changed. */
+    #[TestWith([[], 7, 'a'])]
+    #[TestWith([['orphan' => true], 7, 'a'])]
+    #[TestWith([['existing' => true], 8, 'a'])]
+    #[TestWith([['existing' => true], 7, 'f'])]
+    #[TestWith([['existing' => true, 'pr_confirmation' => 'closed'], 7, 'a'])]
+    #[TestWith([['existing' => true, 'pr_confirmation' => 'wrong_branch'], 7, 'a'])]
+    #[TestWith([['existing' => true, 'pr_confirmation' => 'wrong_base_branch'], 7, 'a'])]
+    #[TestWith([['existing' => true, 'bound_close_on_read' => 2], 7, 'a'])]
+    public function testBoundRefreshRejectsLostQualificationWithoutReplacement(
+        array $settings,
+        int $number,
+        string $sha,
+    ): void {
+        $result = $this->synchronizeFixture($settings, new VersionPullRequestInput(
+            expectedPullRequest: $number, expectedHeadSha: str_repeat($sha, 40),
+        ));
+        self::assertSame(isset($settings['bound_close_on_read']) ? 'conflict' : 'refused', $result->status);
+        self::assertSame([], $this->writes('refs'));
+        self::assertSame([], $this->writes('pulls'));
+    }
+
+    /** A still-open qualified PR is updated through its bound PATCH identity, including a resolved title. */
+    public function testBoundRefreshUpdatesOnlyQualifiedPullRequest(): void
+    {
+        $result = $this->synchronizeFixture(['existing' => true], new VersionPullRequestInput(
+            expectedPullRequest: 7, expectedHeadSha: str_repeat('a', 40),
+        ));
+        self::assertSame('updated', $result->status);
+        self::assertSame(7, $result->prNumber);
+        self::assertSame('PATCH', $this->writes('pulls')[0][0]);
+        self::assertSame('/repos/owner/project/pulls/7', $this->writes('pulls')[0][1]);
+    }
+
+    /** Closure after the final preflight cannot cause the bound writer to POST or reopen a replacement. */
+    public function testBoundRefreshReportsLateClosureWithoutReplacement(): void
+    {
+        $result = $this->synchronizeFixture(
+            ['existing' => true, 'bound_close_on_read' => 3],
+            new VersionPullRequestInput(
+                expectedPullRequest: 7, expectedHeadSha: str_repeat('a', 40),
+            ),
+        );
+        self::assertSame('conflict', $result->status);
+        foreach ($this->writes('pulls') as $call) {
+            self::assertSame('PATCH', $call[0]);
+            self::assertArrayNotHasKey('state', $call[2]);
+        }
+    }
+
     /** Prepared bytes are uploaded in the same owned tree only after immutable source preflight. */
     public function testGeneratedPayloadJoinsOneNativeTransaction(): void
     {
@@ -925,6 +975,7 @@ final class VersionPullRequestServiceTest extends TestCase
         }
         $previousPr = null;
         $prConfirmations = 0;
+        $boundReads = 0;
         $github->method('paginate')->willReturnCallback(static function (string $path) use (&$pr, $settings): array {
             return null === $pr ? [] : (isset($settings['duplicate_pr']) ? [$pr, $pr] : [$pr]);
         });
@@ -940,7 +991,8 @@ final class VersionPullRequestServiceTest extends TestCase
             $input,
             $oldData,
             &$previousPr,
-            &$prConfirmations
+            &$prConfirmations,
+            &$boundReads
         ): ?array {
             $this->calls[] = [$method, $path, $body];
             if (isset($settings['read_failure'])) {
@@ -1030,6 +1082,9 @@ final class VersionPullRequestServiceTest extends TestCase
             if (str_contains($path, '/pulls')) {
                 if ('GET' === $method) {
                     $confirmation = $pr;
+                    if (++$boundReads >= ($settings['bound_close_on_read'] ?? PHP_INT_MAX)) {
+                        $confirmation['state'] = 'closed';
+                    }
                     if (isset($settings['stale_pr_fields']) && 0 === $prConfirmations++) {
                         foreach ($settings['stale_pr_fields'] as $field) {
                             if ('head.sha' === $field) {

@@ -104,8 +104,8 @@ jobs:
       group: changelog-${{ github.repository }}-main
       cancel-in-progress: false
     outputs:
-      pull-request: ${{ steps.version.outputs.pull-request }}
-      head-sha: ${{ steps.version.outputs.head-sha }}
+      pull-request: ${{ steps.existing.outputs.pull-request || steps.version.outputs.pull-request }}
+      head-sha: ${{ steps.existing.outputs.head-sha || steps.version.outputs.head-sha }}
     permissions:
       contents: write
       pull-requests: write
@@ -141,8 +141,50 @@ jobs:
           coverage: none
       - if: steps.base.outputs.current == 'true'
         run: composer install --no-plugins --no-scripts --prefer-dist --no-interaction --no-progress
-      - name: Prepare the signed version PR without compiling
+      - name: Reuse the exact signed version on the same source base
         if: steps.base.outputs.current == 'true'
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FF_CHANGELOG_TOKEN: ${{ github.token }}
+          FF_REPOSITORY: ${{ github.repository }}
+          FF_BASE: ${{ github.sha }}
+          FF_ACTOR: ${{ vars.CHANGELOG_AUTOMATION_ACTOR || 'github-actions[bot]' }}
+        run: |
+          set -euo pipefail
+          owner="${FF_REPOSITORY%%/*}"
+          prs=$(gh api "repos/$FF_REPOSITORY/pulls?state=open&head=$owner%3Achangelog%2Fversion")
+          count=$(jq -r 'length' <<< "$prs")
+          test "$count" -le 1
+          if test "$count" = 0; then
+            exit 0
+          fi
+          jq -e --arg repo "$FF_REPOSITORY" '.[] | .state == "open" and .base.ref == "main" and .head.ref == "changelog/version" and .head.repo.full_name == $repo' <<< "$prs"
+          number=$(jq -r '.[0].number' <<< "$prs")
+          head=$(jq -r '.[0].head.sha' <<< "$prs")
+          [[ "$number" =~ ^[1-9][0-9]*$ && "$head" =~ ^[0-9a-f]{40}$ ]]
+          git fetch --no-tags origin "$head"
+          message=$(git log -1 --format=%B "$head")
+          base=$(sed -n 's/^Changelog-Base: //p' <<< "$message")
+          if test "$base" != "$FF_BASE"; then
+            exit 0
+          fi
+          project="$RUNNER_TEMP/changelog-existing-version"
+          test ! -e "$project"
+          git worktree add --detach "$project" "$head"
+          trap 'git worktree remove --force "$project"' EXIT
+          php bin/changelog github pr-status --cwd="$project" --repository="$FF_REPOSITORY" \
+            --pull-request="$number" --expected-head-sha="$head" --since="$FF_BASE" \
+            --base-branch=main --managed-branch=changelog/version --source=tags \
+            --generated-files='["dist/changelog"]' --resolve-pull-requests=true \
+            --automation-actor="$FF_ACTOR" --publish-status=false > "$RUNNER_TEMP/existing-version.json"
+          jq -e --arg head "$head" --arg base "$FF_BASE" \
+            '.status == "valid" and .kind == "managed-version" and .head_sha == $head and .base_sha == $base' "$RUNNER_TEMP/existing-version.json"
+          echo "pull-request=$number" >> "$GITHUB_OUTPUT"
+          echo "head-sha=$head" >> "$GITHUB_OUTPUT"
+          echo reused=true >> "$GITHUB_OUTPUT"
+      - name: Prepare the signed version PR without compiling
+        if: steps.base.outputs.current == 'true' && steps.existing.outputs.reused != 'true'
         id: version
         env:
           FF_CHANGELOG_TOKEN: ${{ secrets.CHANGELOG_TOKEN || github.token }}
@@ -229,9 +271,11 @@ jobs:
           FF_CHANGELOG_TOKEN: ${{ secrets.CHANGELOG_TOKEN || github.token }}
           FF_REPOSITORY: ${{ github.repository }}
           FF_BASE: ${{ github.sha }}
+          FF_PR: ${{ needs.version.outputs.pull-request }}
+          FF_HEAD: ${{ needs.version.outputs.head-sha }}
           FF_ACTOR: ${{ vars.CHANGELOG_AUTOMATION_ACTOR || 'github-actions[bot]' }}
         run: |
-          php bin/changelog github version --repository="$FF_REPOSITORY" --base-ref="$FF_BASE" \
+          php bin/changelog github version --pull-request="$FF_PR" --expected-head-sha="$FF_HEAD" --repository="$FF_REPOSITORY" --base-ref="$FF_BASE" \
             --base-branch=main --managed-branch=changelog/version --source=tags \
             --generated-files='["dist/changelog"]' --resolve-pull-requests=true \
             --title='chore(release): fast-forward/changelog v{current_version} → v{next_version}' \

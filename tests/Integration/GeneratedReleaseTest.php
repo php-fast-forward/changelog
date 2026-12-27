@@ -396,7 +396,10 @@ final class GeneratedReleaseTest extends TestCase
             $bootstrapHead = $state['head'];
             self::assertSame("old\0binary", $git(['show', $bootstrapHead . ':dist/tool']));
             file_put_contents($root . '/dist/tool', $newBytes);
-            $refreshed = $service->synchronize($options, new VersionPullRequestInput());
+            $refreshed = $service->synchronize($options, new VersionPullRequestInput(
+                expectedPullRequest: 7,
+                expectedHeadSha: $result->headSha,
+            ));
             self::assertSame('updated', $refreshed->status, json_encode(get_object_vars($refreshed)));
             self::assertSame($result->prNumber, $refreshed->prNumber);
             self::assertNotSame($result->planId, $refreshed->planId);

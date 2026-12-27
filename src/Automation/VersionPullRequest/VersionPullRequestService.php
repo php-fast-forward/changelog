@@ -109,6 +109,8 @@ final readonly class VersionPullRequestService implements VersionPullRequestServ
                 $input->automationActor,
                 $input->title,
                 $input->dryRun,
+                $input->expectedPullRequest,
+                $input->expectedHeadSha,
             );
             $this->assertRepositoryRoot($options);
             $repo = $options->repository;
@@ -120,6 +122,11 @@ final readonly class VersionPullRequestService implements VersionPullRequestServ
             );
             $head = $this->ref($repo, $input->managedBranch);
             $pr = $this->pullRequest($repo, $input);
+            $this->require(
+                null === $input->expectedPullRequest || (null !== $pr
+                    && $pr['number'] === $input->expectedPullRequest && $head === $input->expectedHeadSha),
+                'The qualified version PR is no longer open at its expected head; no replacement is allowed.',
+            );
             $hadPr = null !== $pr;
             $this->require(
                 null === $pr || $pr['head']['sha'] === $head,
@@ -461,6 +468,8 @@ final readonly class VersionPullRequestService implements VersionPullRequestServ
             $input->automationActor,
             $title,
             $input->dryRun,
+            $input->expectedPullRequest,
+            $input->expectedHeadSha,
         );
     }
 
@@ -702,6 +711,20 @@ final readonly class VersionPullRequestService implements VersionPullRequestServ
         string $base,
         ?string $head,
     ): void {
+        if (null !== $input->expectedPullRequest) {
+            $pr = $this->github->request(
+                'GET',
+                '/repos/' . $options->repository . '/pulls/' . $input->expectedPullRequest,
+            );
+            $this->require(
+                GitHubEvidence::pullRequest($pr, $options->repository, $input->expectedPullRequest)
+                && $pr['head']['ref'] === $input->managedBranch
+                && ($pr['base']['ref'] ?? null) === $input->baseBranch
+                && $pr['base']['sha'] === $base
+                && $pr['head']['sha'] === $input->expectedHeadSha,
+                'The qualified version PR closed or changed before mutation; no replacement is allowed.',
+            );
+        }
         $this->require(
             $this->ref($options->repository, $input->baseBranch) === $base
             && $this->ref($options->repository, $input->managedBranch) === $head
@@ -903,6 +926,10 @@ final readonly class VersionPullRequestService implements VersionPullRequestServ
         string $head,
         ?string $body,
     ): array {
+        $this->require(
+            null === $input->expectedPullRequest || (null !== $pr && $pr['number'] === $input->expectedPullRequest),
+            'A bound version refresh cannot create a replacement PR.',
+        );
         try {
             $response = null === $pr
                 ? $this->github->request(

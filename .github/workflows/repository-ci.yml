@@ -34,7 +34,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: tests-${{ github.workflow }}-${{ github.ref }}
+  group: tests-${{ github.workflow }}-${{ github.ref }}-${{ inputs.version-pr > 0 && format('version-{0}', github.run_id) || 'source' }}
   cancel-in-progress: true
 
 env:
@@ -600,9 +600,14 @@ jobs:
           COMPONENTS: ${{ needs.component-compatibility.result }}
           TESTS: ${{ needs.tests.result }}
           WINDOWS: ${{ needs.windows.result }}
+          MANAGED_DISPATCH: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/changelog/version' }}
           VERSION_PR: ${{ inputs.version-pr || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'changelog/version' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.number) || 0 }}
         run: |
           set -euo pipefail
+          if test "$MANAGED_DISPATCH" = true && test "$VERSION_PR" = 0; then
+            echo 'Managed-branch dispatch requires an explicit PR, head and base qualification.' >&2
+            exit 1
+          fi
           test "$PACKAGING" = success
           test "$COMPONENTS" = success
           test "$TESTS" = success
