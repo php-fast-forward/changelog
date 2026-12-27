@@ -48,7 +48,7 @@ jobs:
 
       - name: Set Up PHP
         if: needs.impact.outputs.documentation == 'true'
-        uses: shivammathur/setup-php@2.40.0
+        uses: shivammathur/setup-php@2.41.0
         with:
           php-version: '8.5'
           coverage: none
