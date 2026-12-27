@@ -238,6 +238,7 @@ final readonly class ChangelogServiceProvider implements ServiceProviderInterfac
                 Validator\PublicationEvidenceValidatorInterface::class,
                 GitHubClientInterface::class,
                 Automation\Policy\PullRequestPolicyInterface::class,
+                sleep(...),
             ),
             Validator\ReleaseDateValidatorInterface::class => new AliasFactory(
                 Validator\ReleaseDateValidator::class,

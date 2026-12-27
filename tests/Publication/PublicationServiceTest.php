@@ -524,6 +524,65 @@ final class PublicationServiceTest extends TestCase
         self::assertCount(2, $this->writes($state));
         self::assertSame(str_repeat('b', 40), $state['tag']['object']['sha']);
         self::assertSame("Exact  notes\n", $state['release']['body']);
+        self::assertSame([], $state['waits']);
+    }
+
+    /** A missing first read can follow either an acknowledged write or a lost response. */
+    #[DataProvider('creationResponses')]
+    public function testOnlyMissingConfirmationReadsAreRepeated(bool $lost): void
+    {
+        $state = $this->state([
+            'lost_tag_response' => $lost, 'lost_release_response' => $lost,
+            'tag_confirmations' => [null], 'release_confirmations' => [null, null],
+        ]);
+        $service = $this->service($state);
+        $result = $service->publish(new ReleaseOptions('/consumer'), str_repeat('b', 40));
+        self::assertSame('published', $result->state);
+        self::assertSame([1, 1, 2], $state['waits']);
+        self::assertSame(5, $state['tag_reads']);
+        self::assertSame(4, $state['release_reads']);
+        self::assertSame(
+            ['/repos/owner/repo/git/refs', '/repos/owner/repo/releases'],
+            array_column($this->writes($state), 1),
+        );
+        $state['calls'] = [];
+        self::assertSame('unchanged', $service->publish(new ReleaseOptions('/consumer'), str_repeat('b', 40))->state);
+        self::assertSame([], $this->writes($state));
+    }
+
+    /** Covers both observable outcomes of the single POST for each object. */
+    public static function creationResponses(): iterable
+    {
+        yield 'acknowledged' => [false];
+        yield 'lost' => [true];
+    }
+
+    /** A present but wrong object must never be hidden by a later valid read. */
+    public function testConflictingConfirmationReadsStopImmediately(): void
+    {
+        $state = $this->state(['tag_confirmations' => [null, $this->tag(str_repeat('c', 40))]]);
+        $this->failure($state, 'Tag creation outcome');
+        self::assertSame([1], $state['waits']);
+        self::assertNull($state['release']);
+        self::assertCount(1, $this->writes($state));
+
+        $state = $this->state([
+            'release_confirmations' => [null, array_replace($this->release(), ['body' => 'edited'])],
+        ]);
+        $this->failure($state, 'differs from the exact approved');
+        self::assertSame([1], $state['waits']);
+        self::assertCount(2, $this->writes($state));
+    }
+
+    /** A failed confirmation GET propagates unchanged without retrying the read or write here. */
+    public function testConfirmationReadFailureIsNotTreatedAsAbsence(): void
+    {
+        $failure = new RuntimeException('GET failed');
+        $state = $this->state(['tag_confirmations' => [$failure]]);
+        self::assertSame($failure, $this->failure($state, 'GET failed'));
+        self::assertSame([], $state['waits']);
+        self::assertCount(1, $this->writes($state));
+        self::assertNull($state['release']);
     }
 
     /** A failed tag create MUST not proceed to release creation when no target is verified. */
@@ -532,6 +591,8 @@ final class PublicationServiceTest extends TestCase
         $state = $this->state(['fail_tag' => true]);
         $error = $this->failure($state, 'Tag creation outcome');
         self::assertInstanceOf(RuntimeException::class, $error->getPrevious());
+        self::assertSame([1, 2], $state['waits']);
+        self::assertSame(4, $state['tag_reads']);
         self::assertCount(1, $this->writes($state));
         self::assertNull($state['release']);
     }
@@ -541,7 +602,11 @@ final class PublicationServiceTest extends TestCase
     {
         $state = $this->state(['fail_release' => true]);
         $service = $this->service($state);
-        $this->failure($state, 'matching tag is retained', $service);
+        $error = $this->failure($state, 'matching tag is retained', $service);
+        self::assertSame('release HTTP failure', $error->getPrevious()?->getMessage());
+        self::assertSame([1, 2], $state['waits']);
+        self::assertSame(4, $state['release_reads']);
+        self::assertCount(2, $this->writes($state));
         self::assertSame(str_repeat('b', 40), $state['tag']['object']['sha']);
         self::assertNull($state['release']);
         $state['fail_release'] = false;
@@ -568,6 +633,7 @@ final class PublicationServiceTest extends TestCase
             $state['release'] = $this->release();
         }
         $this->failure($state, $message);
+        self::assertSame([], $state['waits']);
         foreach ($state['calls'] as $call) {
             self::assertContains($call[0], ['GET', 'POST']);
         }
@@ -588,6 +654,7 @@ final class PublicationServiceTest extends TestCase
             'tag' => null, 'release' => null, 'annotated' => [], 'calls' => [], 'tag_reads' => 0, 'move_at' => null,
             'maintenance' => false, 'invalid_evidence' => false, 'fail_tag' => false, 'fail_release' => false,
             'lost_tag_response' => false, 'lost_release_response' => false,
+            'waits' => [], 'tag_confirmations' => [], 'release_confirmations' => [], 'release_reads' => 0,
             'policy_calls' => 0, 'evidence_calls' => 0],
             $changes,
         );
@@ -682,6 +749,14 @@ final class PublicationServiceTest extends TestCase
                 if ($state['tag_reads'] === $state['move_at']) {
                     $state['tag'] = $this->tag(str_repeat('c', 40));
                 }
+                if (null !== $state['tag'] && [] !== $state['tag_confirmations']) {
+                    $response = array_shift($state['tag_confirmations']);
+                    if ($response instanceof RuntimeException) {
+                        throw $response;
+                    }
+
+                    return $response;
+                }
 
                 return $state['tag'];
             }
@@ -689,6 +764,11 @@ final class PublicationServiceTest extends TestCase
                 return $state['annotated'][basename($path)] ?? null;
             }
             if ('GET' === $method && str_contains($path, '/releases/tags/')) {
+                ++$state['release_reads'];
+                if (null !== $state['release'] && [] !== $state['release_confirmations']) {
+                    return array_shift($state['release_confirmations']);
+                }
+
                 return $state['release'];
             }
             if ('POST' === $method && str_ends_with($path, '/git/refs')) {
@@ -758,7 +838,9 @@ final class PublicationServiceTest extends TestCase
             );
         }
 
-        return new PublicationService($evidence, $github, $policy);
+        return new PublicationService($evidence, $github, $policy, static function (int $seconds) use (&$state): void {
+            $state['waits'][] = $seconds;
+        });
     }
 
     /** Provides immutable authority metadata without treating mutable branch or PR prose as evidence. */
