@@ -611,14 +611,13 @@ $check = Yaml::parseFile($root . '/.github/workflows/changelog-check.yml');
 $versionJob = $versionWorkflow['jobs']['changelog'];
 $publicationWorkflow = Yaml::parseFile($root . '/.github/workflows/changelog-publish.yml');
 $publicationJob = $publicationWorkflow['jobs']['changelog'];
-foreach ([$check['jobs']['changelog'], $feedback['jobs']['status'], $fragment, $versionJob, $publicationJob] as $job) {
+foreach ([$check['jobs']['changelog'], $feedback['jobs']['status'], $fragment, $versionJob] as $job) {
     $selector = workflowStep($job, 'Select Consumer Checkout');
     $checkout = workflowStep(
         $job,
         match ($selector['env']['FF_OPERATION']) {
             'pr-status' => 'Check Out Consumer Data Without Executing It',
             'version' => 'Check Out Version Inputs',
-            'publish' => 'Check Out Publication Inputs',
             default => 'Check Out Consumer Data',
         },
     );
@@ -639,14 +638,28 @@ foreach ([$check['jobs']['changelog'], $feedback['jobs']['status'], $fragment, $
     );
     ++$assertions;
 }
+$publicationScope = workflowStep($publicationJob, 'Validate The Trusted Workflow And Consumer Path');
 $publicationInputs = workflowStep($publicationJob, 'Check Out Publication Inputs');
 $publicationHistory = workflowStep($publicationJob, 'Verify Local Publication History');
 $publicationFull = workflowStep($publicationJob, 'Check Out Complete Consumer Data');
 $publish = workflowStep($publicationJob, 'Run The Shared Publish Action');
 verifyWorkflow(
-    'publish' === workflowStep($publicationJob, 'Select Consumer Checkout')['env']['FF_OPERATION']
-        && 'blob:limit=524288' === $publicationInputs['with']['filter']
-        && "steps.scope.outputs.result != ''" === $publicationInputs['if']
+    $publicationJob['steps'][0] === $publicationScope
+        && 'scope' === $publicationScope['id'] && 'bash' === $publicationScope['shell']
+        && ! str_contains(json_encode($publicationScope), 'token')
+        && ! str_contains(json_encode($publicationScope), 'secrets.')
+        && ! str_contains(implode(' ', array_column($publicationJob['steps'], 'uses')), 'actions/github-script')
+        && '${{ inputs.repository || github.repository }}' === $publicationScope['env']['FF_REPOSITORY']
+        && '${{ github.repository }}' === $publicationScope['env']['FF_CALLER_REPOSITORY'],
+    'Publication must select fixed paths locally before authentication without a token-bearing action.',
+);
+++$assertions;
+verifyWorkflow(
+    'blob:limit=524288' === $publicationInputs['with']['filter']
+        && 0 === $publicationInputs['with']['fetch-depth'] && false === $publicationInputs['with']['persist-credentials']
+        && false === $publicationInputs['with']['sparse-checkout-cone-mode']
+        && "/.changelog\n/CHANGELOG.md" === $publicationInputs['with']['sparse-checkout']
+        && "steps.scope.outputs.limited == 'true'" === $publicationInputs['if']
         && $publicationInputs['if'] === $publicationHistory['if']
         && 'publish-inputs' === $publicationInputs['with']['path']
         && 'publish-inputs' === $publicationHistory['working-directory']
@@ -799,6 +812,39 @@ $directory = sys_get_temp_dir() . '/changelog-workflow-' . bin2hex(random_bytes(
 $filesystem->mkdir($directory);
 
 try {
+    $publicationContext = [
+        'FF_RUNTIME_REPOSITORY' => 'owner/vendor', 'FF_RUNTIME_SHA' => str_repeat('c', 40),
+        'FF_EVENT_NAME' => 'pull_request_target', 'FF_EVENT_ACTION' => 'closed', 'FF_EVENT_MERGED' => 'true',
+        'FF_EVENT_PR' => '1', 'FF_PR_NUMBER' => '1', 'FF_EVENT_HEAD' => str_repeat('a', 40),
+        'FF_HEAD_SHA' => str_repeat('a', 40), 'FF_EVENT_TARGET' => str_repeat('b', 40),
+        'FF_TARGET_SHA' => str_repeat('b', 40), 'FF_REPOSITORY' => 'owner/repo', 'FF_CALLER_REPOSITORY' => 'owner/repo',
+        'FF_WORKING_DIRECTORY' => '.', 'FF_FRAGMENT_DIRECTORY' => '.changelog', 'FF_CHANGELOG_FILE' => 'CHANGELOG.md',
+        'FF_GENERATED_FILES' => '[]', 'FF_TEMPLATE' => 'keep-a-changelog', 'FF_BASE_REF' => 'HEAD', 'FF_SOURCE' => 'tags',
+    ];
+    verifyWorkflow(
+        "limited=true\n" === workflowGuard($publicationScope['run'], $directory, $publicationContext, 0),
+        'Tag-based publication with standard inputs may limit the checkout.',
+    );
+    ++$assertions;
+    foreach ([
+        ['FF_REPOSITORY' => 'other/repo'], ['FF_FRAGMENT_DIRECTORY' => 'changes'],
+        ['FF_CHANGELOG_FILE' => "CHANGELOG.md\n/*"], ['FF_GENERATED_FILES' => '["dist/changelog"]'],
+        ['FF_TEMPLATE' => 'custom.php'], ['FF_BASE_REF' => 'head'], ['FF_SOURCE' => 'github'], ['FF_SOURCE' => 'auto'],
+    ] as $custom) {
+        verifyWorkflow(
+            '' === workflowGuard($publicationScope['run'], $directory, $custom + $publicationContext, 0),
+            'A custom publication input must retain the full checkout.',
+        );
+        ++$assertions;
+    }
+    foreach ([['FF_WORKING_DIRECTORY' => 'lib'], ['FF_TARGET_SHA' => str_repeat('d', 40)]] as $invalid) {
+        verifyWorkflow(
+            '' === workflowGuard($publicationScope['run'], $directory, $invalid + $publicationContext, 1),
+            'An invalid publication context must fail before checkout selection.',
+        );
+        ++$assertions;
+    }
+
     // Exercise both guards after consolidation replaces history and deletes the original note.
     foreach ([[128, 300000], [70000, 300000], [524288, 300000], [128, 524288]] as [$size, $centralSize]) {
         $fixture = $directory . '/history-' . $size . '-' . $centralSize;

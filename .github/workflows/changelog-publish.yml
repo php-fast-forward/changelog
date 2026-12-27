@@ -187,6 +187,7 @@ jobs:
       # Dynamic typing preserves new official job.workflow_* fields in older actionlint schemas.
 
       - name: Validate The Trusted Workflow And Consumer Path
+        id: scope
         shell: bash
         env:
           FF_RUNTIME_REPOSITORY: ${{ fromJSON(toJSON(job)).workflow_repository }}
@@ -201,6 +202,14 @@ jobs:
           FF_TARGET_SHA: ${{ inputs.target-sha }}
           FF_HEAD_SHA: ${{ inputs.expected-head-sha }}
           FF_PR_NUMBER: ${{ inputs.pull-request }}
+          FF_REPOSITORY: ${{ inputs.repository || github.repository }}
+          FF_CALLER_REPOSITORY: ${{ github.repository }}
+          FF_FRAGMENT_DIRECTORY: ${{ inputs.fragment-directory }}
+          FF_CHANGELOG_FILE: ${{ inputs.changelog-file }}
+          FF_GENERATED_FILES: ${{ inputs.generated-files }}
+          FF_TEMPLATE: ${{ inputs.template }}
+          FF_BASE_REF: ${{ inputs.base-ref }}
+          FF_SOURCE: ${{ inputs.source }}
         run: |
           set -euo pipefail
 
@@ -233,6 +242,18 @@ jobs:
             exit 1
           fi
 
+          # Choose fixed paths locally before authentication. Custom inputs keep a full checkout.
+          if [[ "$FF_REPOSITORY" == "$FF_CALLER_REPOSITORY" \
+              && "$FF_FRAGMENT_DIRECTORY" == '.changelog' \
+              && "$FF_CHANGELOG_FILE" == 'CHANGELOG.md' \
+              && "$FF_GENERATED_FILES" == '[]' \
+              && "$FF_TEMPLATE" == 'keep-a-changelog' \
+              && "$FF_BASE_REF" == 'HEAD' \
+              && "$FF_SOURCE" == 'tags' \
+          ]]; then
+            echo 'limited=true' >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Check Out The Called Workflow Runtime
         uses: actions/checkout@v7.0.1
         with:
@@ -256,28 +277,9 @@ jobs:
           # The publisher App may differ from the Bot that authored the version PR.
           # The publish operation below still verifies that original Bot ownership.
 
-      - name: Select Consumer Checkout
-        id: scope
-        uses: actions/github-script@v9.0.0
-        env:
-          FF_OPERATION: publish
-          FF_REPOSITORY: ${{ inputs.repository || github.repository }}
-          FF_FRAGMENT_DIRECTORY: ${{ inputs.fragment-directory }}
-          FF_CHANGELOG_FILE: ${{ inputs.changelog-file }}
-          FF_GENERATED_FILES: ${{ inputs.generated-files }}
-          FF_WORKING_DIRECTORY: ${{ inputs.working-directory }}
-          FF_TEMPLATE: ${{ inputs.template }}
-          FF_BASE_REF: ${{ inputs.base-ref }}
-          FF_SOURCE: ${{ inputs.source }}
-        with:
-          result-encoding: string
-          script: |
-            const { checkoutPaths } = require('./.changelog-runtime/.github/scripts/pr-checkout.cjs');
-            return await checkoutPaths({ github, context });
-
       - name: Check Out Publication Inputs
         id: limited
-        if: steps.scope.outputs.result != ''
+        if: steps.scope.outputs.limited == 'true'
         uses: actions/checkout@v7.0.1
         with:
           repository: ${{ inputs.repository || github.repository }}
@@ -287,13 +289,15 @@ jobs:
           fetch-depth: 0
           # Publication also needs the changelog before consolidation.
           filter: blob:limit=524288
-          sparse-checkout: ${{ steps.scope.outputs.result }}
+          sparse-checkout: |-
+            /.changelog
+            /CHANGELOG.md
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
       - name: Verify Local Publication History
         id: history
-        if: steps.scope.outputs.result != ''
+        if: steps.scope.outputs.limited == 'true'
         shell: bash
         working-directory: publish-inputs
         env:
