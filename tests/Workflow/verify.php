@@ -289,7 +289,7 @@ verifyWorkflow(
     './.github/workflows/changelog.yml' === $repositoryLifecycle['uses']
         && str_contains($repositoryLifecycle['if'], "github.event_name == 'pull_request_target'")
         && str_contains($repositoryLifecycle['if'], 'inputs.dependabot-pull-request || inputs.dependabot-head-sha')
-        && '${{ inputs.dependabot-pull-request || 0 }}' === $repositoryLifecycle['with']['dependabot-pull-request']
+        && '${{ fromJSON(format(\'{0}\', inputs.dependabot-pull-request || 0)) }}' === $repositoryLifecycle['with']['dependabot-pull-request']
         && false === $repositoryLifecycle['with']['prepare-release']
         && true === $repositoryLifecycle['with']['publish']
         && 'main' === $repositoryLifecycle['with']['base-branch']
@@ -918,6 +918,44 @@ try {
             );
             ++$assertions;
         }
+    }
+    $typedInputGuard = <<<'JS_WRAP'
+    const snapshot = JSON.parse(process.env.FF_TYPED_CONTEXT);
+    const expression = process.env.FF_TYPED_EXPRESSION.replace(
+      /\b(?:github|inputs)(?:\.[A-Za-z_][A-Za-z0-9_-]*)+/g,
+      path => JSON.stringify(path.split('.').reduce((value, key) => value?.[key], snapshot) ?? ''),
+    );
+    const format = (template, ...values) => template.replace(/\{(\d+)\}/g, (_, index) => String(values[Number(index)]));
+    core.setOutput('value', new Function('format', 'fromJSON', 'return (' + expression + ')')(format, JSON.parse));
+    JS_WRAP;
+    foreach ([$repository, Yaml::parseFile($root . '/resources/workflows/changelog.yml')] as $caller) {
+        foreach ([['120', 120], [120, 120], ['0', 0], [0, 0], ['', 0], [null, 0]] as [$number, $expected]) {
+            $value = workflowScriptGuard($typedInputGuard, $directory, [
+                'FF_TYPED_CONTEXT' => json_encode([
+                    'inputs' => ['dependabot-pull-request' => $number]],
+                    JSON_THROW_ON_ERROR,
+                ),
+                'FF_TYPED_EXPRESSION' => trim(
+                    substr($caller['jobs']['changelog']['with']['dependabot-pull-request'], 3, -2),
+                ),
+            ], [], 0);
+            verifyWorkflow(
+                ['value' => $expected] === $value['outputs'],
+                'Dispatch PR identifiers must reach reusable numeric inputs as numbers, including string-valued REST inputs.',
+            );
+            ++$assertions;
+        }
+        $rejected = workflowScriptGuard($typedInputGuard, $directory, [
+            'FF_TYPED_CONTEXT' => json_encode([
+                'inputs' => ['dependabot-pull-request' => '120oops']],
+                JSON_THROW_ON_ERROR,
+            ),
+            'FF_TYPED_EXPRESSION' => trim(
+                substr($caller['jobs']['changelog']['with']['dependabot-pull-request'], 3, -2),
+            ),
+        ], [], 1);
+        verifyWorkflow([] === $rejected['outputs'], 'Malformed recovery numbers must not produce reusable inputs.');
+        ++$assertions;
     }
     $actionWorkflow = Yaml::parseFile($root . '/.github/workflows/repository-action.yml');
     $composite = $actionWorkflow['jobs']['composite-action'];

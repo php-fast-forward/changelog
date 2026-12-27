@@ -39,7 +39,7 @@ jobs:
 
     with:
       base-branch: main
-      dependabot-pull-request: ${{ inputs.dependabot-pull-request || 0 }}
+      dependabot-pull-request: ${{ fromJSON(format('{0}', inputs.dependabot-pull-request || 0)) }}
       dependabot-head-sha: ${{ inputs.dependabot-head-sha || '' }}
       source: tags
       comment-mode: always
