@@ -198,6 +198,24 @@ jobs:
           base-branch: ${{ inputs.base-branch || github.event.repository.default_branch }}
           automation-actor: ${{ inputs.automation-actor }}
 
+      - name: Select Consumer Checkout
+        id: scope
+        uses: actions/github-script@v9.0.0
+        env:
+          FF_OPERATION: pr-status
+          FF_REPOSITORY: ${{ github.repository }}
+          FF_FRAGMENT_DIRECTORY: ${{ inputs.fragment-directory }}
+          FF_CHANGELOG_FILE: ${{ inputs.changelog-file }}
+          FF_GENERATED_FILES: ${{ inputs.generated-files }}
+          FF_MANAGED_BRANCH: ${{ inputs.managed-branch }}
+          FF_HEAD: ${{ inputs.head-sha }}
+          FF_BASE: ${{ steps.snapshot.outputs.base }}
+        with:
+          result-encoding: string
+          script: |
+            const { checkoutPaths } = require('./.changelog-runtime/.github/scripts/pr-checkout.cjs');
+            return await checkoutPaths({ github, context });
+
       - name: Check Out Consumer Data Without Executing It
         uses: actions/checkout@v7.0.1
         with:
@@ -208,6 +226,8 @@ jobs:
           token: ${{ steps.auth.outputs.token }}
           path: project
           fetch-depth: 0
+          sparse-checkout: ${{ steps.scope.outputs.result }}
+          sparse-checkout-cone-mode: false
           persist-credentials: false
           submodules: false
           lfs: false
