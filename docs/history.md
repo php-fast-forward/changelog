@@ -202,12 +202,17 @@ Authentication stays in the HTTP adapter: HTTPS service discovery and an exact-h
 Git upload-pack request use the supplied token with redirects disabled. Credentials
 never reach Git, its argv, environment, config, credential helpers or persisted files.
 
-The standard service provider uses Git's [native object filter](https://git-scm.com/docs/pack-protocol),
-`blob:limit=1048576`, when
-recovering a missing original head. It retains the complete commit/tree graph and
-small file contents while omitting large payloads such as historical PHARs. This
-is not a shallow fetch. The total response remains bounded to 64 MiB; reference
-discovery stays enabled and no new workflow input is needed.
+The standard service provider uses Git's [native object filter](https://git-scm.com/docs/pack-protocol)
+to recover a missing original head. The first request uses `blob:limit=1048576`.
+If that filtered upload-pack response exceeds 64 MiB, the client discards it
+and retries the same head once with `blob:limit=65536`. Each response keeps
+the 64 MiB limit. The progress callback can stop a download before the full
+body is available for inspection. An advertised length alone cannot qualify
+a truncated transfer for another attempt. For a fully buffered response, the
+client checks the pack framing before considering a retry. Service discovery,
+HTTP failures, detected framing errors and other transport errors do not
+trigger this retry. Both filters preserve the complete commit and tree history.
+Reference discovery requires no new workflow input.
 
 Filtered packs are imported into a private temporary object directory. The
 original object database is available as a read-only alternate; the consumer's

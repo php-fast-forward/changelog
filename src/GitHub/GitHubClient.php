@@ -24,6 +24,12 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
 /** Sends explicit GitHub API requests with bounded pagination and redacted failures. */
 final readonly class GitHubClient implements GitHubClientInterface, GitHubFilteredTransportInterface, GitHubBlobTransportInterface
 {
+    private const int GIT_RESPONSE_LIMIT = 67_108_864;
+
+    private const string GIT_TRANSPORT_FAILURE = 'Git object acquisition transport failed; details were withheld.';
+
+    private const string GIT_HTTP_FAILURE = 'Git object acquisition HTTP evidence could not be verified.';
+
     /**
      * Injects the transport and explicit API settings; no host or network state is read here.
      *
@@ -164,7 +170,7 @@ final readonly class GitHubClient implements GitHubClientInterface, GitHubFilter
     }
 
     /**
-     * Requests complete commits/trees and blobs smaller than 1 MiB, including Git attributes needed for fsck.
+     * Requests complete commits/trees with a 1 MiB blob filter, retrying at 64 KiB only on an oversized pack.
      *
      * @param  string           $repository Independently verified public GitHub owner/name.
      * @param  string           $sha        Complete independently corroborated original PR head.
@@ -199,25 +205,42 @@ final readonly class GitHubClient implements GitHubClientInterface, GitHubFilter
         if (! str_starts_with($discovery, "001e# service=git-upload-pack\n0000")) {
             throw new RuntimeException('Git object acquisition received invalid service discovery.');
         }
-        if ($filtered) {
-            $separator = strpos($discovery, "\0");
-            $line = false === $separator ? false : strtok(substr($discovery, $separator + 1), "\n");
-            $capabilities = is_string($line) ? explode(' ', $line) : [];
-            if (!in_array('filter', $capabilities, true)) {
-                throw new RuntimeException('GitHub did not advertise native pack filtering.');
-            }
+        $endpoint = $url . 'git-upload-pack';
+        if (!$filtered) {
+            return $this->requestPack($endpoint, $sha);
         }
-        $want = 'want ' . $sha . ($filtered ? ' filter' : '') . "\n";
+        $separator = strpos($discovery, "\0");
+        $line = false === $separator ? false : strtok(substr($discovery, $separator + 1), "\n");
+        $capabilities = is_string($line) ? explode(' ', $line) : [];
+        if (!in_array('filter', $capabilities, true)) {
+            throw new RuntimeException('GitHub did not advertise native pack filtering.');
+        }
+        try {
+            return $this->requestPack($endpoint, $sha, 1_048_576);
+        } catch (GitPackResponseLimitException) {
+            return $this->requestPack($endpoint, $sha, 65_536);
+        }
+    }
+
+    /**
+     * Requests one pack without changing the verified head, history depth or response bound.
+     *
+     * @param  string           $endpoint  Canonical upload-pack endpoint after service discovery.
+     * @param  string           $sha       Exact independently verified PR head.
+     * @param  ?int             $blobLimit Native blob size filter in bytes, or null for a complete pack.
+     * @return string           Native pack bytes with the upload-pack framing removed.
+     * @throws RuntimeException When the HTTP evidence, response size or pack framing is invalid.
+     */
+    private function requestPack(string $endpoint, string $sha, ?int $blobLimit = null): string
+    {
+        $want = 'want ' . $sha . (null !== $blobLimit ? ' filter' : '') . "\n";
         $body = sprintf('%04x', strlen($want) + 4) . $want;
-        if ($filtered) {
-            $filter = "filter blob:limit=1048576\n";
+        if (null !== $blobLimit) {
+            $filter = "filter blob:limit={$blobLimit}\n";
             $body .= sprintf('%04x', strlen($filter) + 4) . $filter;
         }
         $body .= "00000009done\n";
-        $response = $this->gitExchange('POST', $url . 'git-upload-pack', 'result', $body);
-        if (! str_starts_with($response, "0008NAK\nPACK") || strlen($response) < 40) {
-            throw new RuntimeException('Git object acquisition received an invalid complete pack response.');
-        }
+        $response = $this->gitExchange('POST', $endpoint, 'result', $body);
 
         return substr($response, 8);
     }
@@ -230,40 +253,79 @@ final readonly class GitHubClient implements GitHubClientInterface, GitHubFilter
      * @param  string           $type   Expected upload-pack advertisement or result media type.
      * @param  ?string          $body   Credential-free pkt-line negotiation, absent for discovery.
      * @return string           Complete response bounded to 64 MiB; empty, error and redirect responses are refused.
-     * @throws RuntimeException When HTTP, response size or media type cannot be verified.
+     * @throws RuntimeException When HTTP, response size, media type or pack framing cannot be verified.
      */
     private function gitExchange(string $method, string $url, string $type, ?string $body = null): string
     {
-        $headers = ['Accept' => 'application/x-git-upload-pack-' . $type];
+        $expectedType = 'application/x-git-upload-pack-' . $type;
+        $headers = ['Accept' => $expectedType];
         if ('' !== $this->token) {
             $headers['Authorization'] = 'Basic ' . base64_encode('x-access-token:' . $this->token);
         }
         if (null !== $body) {
             $headers['Content-Type'] = 'application/x-git-upload-pack-request';
         }
+        // Symfony may wrap a progress callback failure in a transport exception.
+        $overflow = false;
+        $failure = self::GIT_TRANSPORT_FAILURE;
         try {
             $response = $this->http->request($method, $url, [
                 'headers' => $headers, 'body' => $body, 'max_redirects' => 0,
-                'on_progress' => static function (int $downloaded): void {
-                    if ($downloaded > 67_108_864) {
-                        throw new RuntimeException('Git object acquisition exceeded its response limit.');
+                'on_progress' => static function (int $downloaded, int $total = 0, array $info = []) use (
+                    &$overflow,
+                    &$failure,
+                    $expectedType
+                ): void {
+                    if ($downloaded <= self::GIT_RESPONSE_LIMIT) {
+                        return;
                     }
+                    // Progress can precede getStatusCode(). Never retry an observed HTTP error.
+                    $status = $info['http_code'] ?? 0;
+                    $contentType = $info['content_type'] ?? null;
+                    if (null === $contentType && isset($info['response_headers'])) {
+                        foreach ($info['response_headers'] as $line) {
+                            if (str_starts_with(strtolower($line), 'content-type:')) {
+                                $contentType = trim(explode(':', $line, 2)[1]);
+
+                                break;
+                            }
+                        }
+                    }
+                    if (!in_array($status, [0, 200], true)
+                        || (null !== $contentType && $contentType !== $expectedType)
+                        || (200 === $status && isset($info['response_headers']) && null === $contentType)) {
+                        $failure = self::GIT_HTTP_FAILURE;
+
+                        throw new RuntimeException($failure);
+                    }
+                    // NativeHttpClient can report Content-Length at EOF even for a truncated transfer.
+                    if ($downloaded === $total && ($info['size_download'] ?? $downloaded) <= self::GIT_RESPONSE_LIMIT) {
+                        throw new RuntimeException(self::GIT_TRANSPORT_FAILURE);
+                    }
+                    $overflow = true;
+
+                    throw new GitPackResponseLimitException();
                 },
             ]);
             if (200 !== $response->getStatusCode()
-                || ($response->getHeaders(
-                    false,
-                )['content-type'][0] ?? '') !== 'application/x-git-upload-pack-' . $type) {
-                throw new RuntimeException('Git object acquisition HTTP evidence could not be verified.');
+                || ($response->getHeaders(false)['content-type'][0] ?? '') !== $expectedType) {
+                throw new RuntimeException(self::GIT_HTTP_FAILURE);
             }
             $bytes = $response->getContent(false);
-            if (strlen($bytes) > 67_108_864) {
-                throw new RuntimeException('Git object acquisition exceeded its response limit.');
+            if ('result' === $type && (!str_starts_with($bytes, "0008NAK\nPACK") || strlen($bytes) < 40)) {
+                throw new RuntimeException('Git object acquisition received an invalid complete pack response.');
+            }
+            if (strlen($bytes) > self::GIT_RESPONSE_LIMIT) {
+                throw new GitPackResponseLimitException();
             }
 
             return $bytes;
         } catch (ExceptionInterface) {
-            throw new RuntimeException('Git object acquisition transport failed; details were withheld.');
+            if ($overflow) {
+                throw new GitPackResponseLimitException();
+            }
+
+            throw new RuntimeException($failure);
         }
     }
 
