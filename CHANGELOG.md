@@ -5,6 +5,51 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.2] - 2026-12-27
+
+### Changed
+
+- build(deps-dev): bump the composer-development group with 3 updates
+
+  Update dependencies: `llm/skills`, `rector/rector`, `symplify/easy-coding-standard`.
+
+  ([#102](https://github.com/php-fast-forward/changelog/pull/102), @dependabot[bot])
+
+- build(deps): bump actions/create-github-app-token from 3.3.0 to 3.4.0 in the github-actions group
+
+  Update dependencies: `actions/create-github-app-token`.
+
+  ([#103](https://github.com/php-fast-forward/changelog/pull/103), @dependabot[bot])
+
+- Update dependencies: `league/commonmark`, `rector/rector`, and `symplify/easy-coding-standard`. ([#111](https://github.com/php-fast-forward/changelog/pull/111), @dependabot[bot])
+- Update CI dependencies: `marocchino/sticky-pull-request-comment` to 4.0.2 and `stefanzweifel/git-auto-commit-action` to 7.3.1. ([#112](https://github.com/php-fast-forward/changelog/pull/112), @dependabot[bot])
+- build(deps): bump the github-actions group with 2 updates
+
+  Update dependencies: `actions/create-github-app-token`, `shivammathur/setup-php`.
+
+  ([#121](https://github.com/php-fast-forward/changelog/pull/121), @dependabot[bot])
+
+- build(deps-dev): bump the composer-development group across 1 directory with 3 updates
+
+  Update dependencies: `league/commonmark`, `rector/rector`, `symplify/easy-coding-standard`.
+
+  ([#124](https://github.com/php-fast-forward/changelog/pull/124), @dependabot[bot])
+
+- Builds and refreshes this repository’s compiled CLI only for a verified managed version PR, preserving full source checks for ordinary contributions and explicitly qualifying the final signed release head before approval. ([#123](https://github.com/php-fast-forward/changelog/pull/123))
+
+### Fixed
+
+- Exercise the actual automatic lifecycle job conditions in regression fixtures, including Dependabot fragment creation, read-only contribution checks, generated-head validation and approved publication routing. Distinguish local routing evidence from consumer Actions event-policy authorization. ([#105](https://github.com/php-fast-forward/changelog/pull/105))
+- Confirm a managed branch update after one stale read of its previous tip and report the expected and observed head when confirmation fails. ([#116](https://github.com/php-fast-forward/changelog/pull/116), [#113](https://github.com/php-fast-forward/changelog/issues/113))
+- Confirm version PR updates after one read of their previous fields and report sanitized field names without repeating a write or replacing competing edits. ([#115](https://github.com/php-fast-forward/changelog/pull/115), [#114](https://github.com/php-fast-forward/changelog/issues/114))
+- Provide a default-branch dispatch to recover a missing Dependabot fragment when the privileged PR event cannot start. Recovery verifies the exact PR head and signed bot metadata and leaves the contribution check required. ([#118](https://github.com/php-fast-forward/changelog/pull/118))
+- Generate Dependabot fragments when npm metadata reports the ecosystem as `npm_and_yarn`. ([#108](https://github.com/php-fast-forward/changelog/pull/108))
+- Reduce checkout transfers for tag-based version PRs and their generated feedback while preserving fragment history checks. ([#127](https://github.com/php-fast-forward/changelog/pull/127))
+- Convert Dependabot recovery PR numbers from REST dispatch strings into numeric reusable workflow inputs in the repository caller and distributed consumer example, so recovery reaches the verified fragment generator instead of failing before jobs start. ([#122](https://github.com/php-fast-forward/changelog/pull/122), [#117](https://github.com/php-fast-forward/changelog/issues/117))
+- Retry automatic pull request reference discovery once with a smaller Git blob filter when the filtered response for the original head exceeds 64 MiB. ([#129](https://github.com/php-fast-forward/changelog/pull/129), [#128](https://github.com/php-fast-forward/changelog/issues/128))
+- Retry transient GitHub REST and explicit GraphQL reads with bounded attempts and server delays. ([#105](https://github.com/php-fast-forward/changelog/pull/105))
+- Reduce checkout time for ordinary pull request checks, feedback and Dependabot fragment creation in repositories with large unrelated files. ([#126](https://github.com/php-fast-forward/changelog/pull/126))
+
 ## [0.7.1] - 2026-11-16
 
 ### Fixed
@@ -205,6 +250,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Portable fast-forward-changelog agent skill, consumer examples, focused guides and browsable phpDocumentor API documentation. ([#42](https://github.com/php-fast-forward/changelog/pull/42))
 - One managed version PR with configurable titles, deterministic consolidation and recoverable transactions, updating readable history and removing consumed fragments without adding tracked plan files. ([#42](https://github.com/php-fast-forward/changelog/pull/42))
 
+[0.7.2]: https://github.com/php-fast-forward/changelog/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/php-fast-forward/changelog/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/php-fast-forward/changelog/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/php-fast-forward/changelog/compare/v0.5.0...v0.6.0
