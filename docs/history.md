@@ -204,14 +204,14 @@ never reach Git, its argv, environment, config, credential helpers or persisted 
 
 The standard service provider uses Git's [native object filter](https://git-scm.com/docs/pack-protocol)
 to recover a missing original head. The first request uses `blob:limit=1048576`.
-If that filtered upload-pack response exceeds 64 MiB, the client discards it
-and retries the same head once with `blob:limit=65536`. Each response keeps
-the 64 MiB limit. The progress callback can stop a download before the full
-body is available for inspection. An advertised length alone cannot qualify
-a truncated transfer for another attempt. For a fully buffered response, the
-client checks the pack framing before considering a retry. Service discovery,
-HTTP failures, detected framing errors and other transport errors do not
-trigger this retry. Both filters preserve the complete commit and tree history.
+The client streams the filtered response and checks the upload-pack prefix
+even when it spans multiple chunks. If a validly framed response exceeds
+64 MiB, including the eight-byte acknowledgement, the client discards it
+and retries the same head once with `blob:limit=65536`. The same size limit
+applies to the second response. Only bytes received in the stream count.
+An advertised length or progress notification alone cannot trigger a retry.
+Service discovery, HTTP failures, invalid prefixes and transport errors
+do not trigger this retry. Both filters preserve the complete commit and tree history.
 Reference discovery requires no new workflow input.
 
 Filtered packs are imported into a private temporary object directory. The

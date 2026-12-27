@@ -7,13 +7,19 @@ namespace FastForward\Changelog\Tests\GitHub;
 use FastForward\Changelog\GitHub\GitHubClient;
 use FastForward\Changelog\GitHub\GitHubFilteredTransportInterface;
 use FastForward\Changelog\GitHub\GitPackResponseLimitException;
+use Generator;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
+use Symfony\Component\HttpClient\Chunk\DataChunk;
+use Symfony\Component\HttpClient\Chunk\ErrorChunk;
+use Symfony\Component\HttpClient\Chunk\FirstChunk;
+use Symfony\Component\HttpClient\Chunk\LastChunk;
 use Symfony\Component\HttpClient\Exception\TransportException;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
+use Symfony\Component\HttpClient\Response\ResponseStream;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Symfony\Contracts\HttpClient\ResponseInterface;
 
@@ -21,6 +27,40 @@ use Symfony\Contracts\HttpClient\ResponseInterface;
 #[CoversClass(GitPackResponseLimitException::class)]
 final class FilteredCommitPackTest extends TestCase
 {
+    /** Symfony reports oversized progress even for a malformed pack or an invalid HTTP response. */
+    #[TestWith([200, 'application/x-git-upload-pack-result', 'XX', 'invalid complete pack'])]
+    #[TestWith([403, 'application/x-git-upload-pack-result', 'CK', 'HTTP evidence'])]
+    #[TestWith([200, 'text/html', 'CK', 'HTTP evidence'])]
+    #[TestWith([200, null, 'CK', 'HTTP evidence'])]
+    public function testOversizedMalformedPackCannotAuthorizeRetryFromProgress(
+        int $status,
+        ?string $type,
+        string $suffix,
+        string $message,
+    ): void {
+        $http = new MockHttpClient([
+            new MockResponse("001e# service=git-upload-pack\n0000HEAD\0filter no-progress\n", [
+                'response_headers' => ['content-type: application/x-git-upload-pack-advertisement'],
+            ]),
+            new MockResponse(["0008NAK\nPA", $suffix, ...array_fill(0, 1024, str_repeat('x', 65_536))], [
+                'http_code' => $status,
+                'response_headers' => null === $type ? [] : ["Content-Type: {$type}"],
+            ]),
+            new MockResponse("0008NAK\nPACK" . str_repeat('x', 28), [
+                'response_headers' => ['content-type: application/x-git-upload-pack-result'],
+            ]),
+        ]);
+        try {
+            (new GitHubClient($http))->filteredCommitPack('owner/project', str_repeat('a', 40));
+        } catch (RuntimeException $error) {
+            self::assertStringContainsString($message, $error->getMessage());
+            self::assertSame(2, $http->getRequestsCount());
+
+            return;
+        }
+        self::fail('Malformed oversized progress must not authorize a second pack request.');
+    }
+
     /** Filtering is negotiated explicitly, has one immutable want, and keeps credentials out of the Git protocol. */
     public function testFilteredPackKeepsCompleteHistoryAndExistingBoundaries(): void
     {
@@ -83,12 +123,9 @@ final class FilteredCommitPackTest extends TestCase
     }
 
     /** Retry only the oversized result, keeping the exact want, headers and complete history on both requests. */
-    #[TestWith(['progress'])]
-    #[TestWith(['measured'])]
-    #[TestWith(['verified-progress'])]
-    #[TestWith(['verified-content-type'])]
-    #[TestWith(['wrapped'])]
-    #[TestWith(['content'])]
+    #[TestWith(['oversized'])]
+    #[TestWith(['oversized-split'])]
+    #[TestWith(['oversized-single'])]
     public function testOversizedFilteredResultRetriesOnceWithSmallerBlobs(string $failure): void
     {
         $requests = [];
@@ -114,19 +151,45 @@ final class FilteredCommitPackTest extends TestCase
         }
     }
 
+    /** The response budget includes the eight NAK bytes and admits the exact limit without retrying. */
+    public function testCompletePackAtWireLimitIsAccepted(): void
+    {
+        $requests = [];
+        $client = $this->clientWithPackResponses($requests, ['exact-limit']);
+        $pack = $client->filteredCommitPack('owner/project', str_repeat('a', 40));
+        self::assertSame(67_108_864 - 8, strlen($pack));
+        self::assertSame('PACK', substr($pack, 0, 4));
+        self::assertSame(['GET', 'POST'], array_column($requests, 0));
+    }
+
+    /** Existing non-filtering adapters need only getContent and a progress callback. */
+    public function testLegacyPackDoesNotRequireStreaming(): void
+    {
+        $requests = [];
+        $client = $this->clientWithPackResponses($requests, ['success']);
+        self::assertSame('PACK' . str_repeat('x', 28), $client->commitPack('owner/project', str_repeat('a', 40)));
+        self::assertSame(['GET', 'POST'], array_column($requests, 0));
+        self::assertStringNotContainsString('filter', $requests[1][2]['body']);
+    }
+
     /** Discovery, legacy downloads and failed protocol evidence must never trigger another transfer. */
     #[TestWith(['discovery', true, 1, 'response limit'])]
     #[TestWith(['progress', false, 2, 'response limit'])]
+    #[TestWith(['measured', false, 2, 'response limit'])]
+    #[TestWith(['wrapped', false, 2, 'transport failed'])]
+    #[TestWith(['oversized', false, 2, 'response limit'])]
+    #[TestWith(['verified-progress', false, 2, 'response limit'])]
+    #[TestWith(['verified-content-type', false, 2, 'response limit'])]
     #[TestWith(['transport', true, 2, 'transport failed'])]
+    #[TestWith(['timeout', true, 2, 'transport failed'])]
+    #[TestWith(['missing-last', true, 2, 'transport failed'])]
+    #[TestWith(['short', true, 2, 'invalid complete pack'])]
+    #[TestWith(['short-prefix', true, 2, 'invalid complete pack'])]
     #[TestWith(['truncated', true, 2, 'Git object acquisition transport failed; details were withheld.'])]
     #[TestWith(['truncated-wrapped', true, 2, 'Git object acquisition transport failed; details were withheld.'])]
     #[TestWith(['http', true, 2, 'HTTP evidence'])]
     #[TestWith(['media', true, 2, 'HTTP evidence'])]
-    #[TestWith(['oversized-http', true, 2, 'HTTP evidence'])]
-    #[TestWith(['oversized-http-wrapped', true, 2, 'HTTP evidence'])]
-    #[TestWith(['oversized-media', true, 2, 'HTTP evidence'])]
     #[TestWith(['missing-media', true, 2, 'HTTP evidence'])]
-    #[TestWith(['wrong-content-type', true, 2, 'HTTP evidence'])]
     #[TestWith(['framing', true, 2, 'invalid complete pack'])]
     #[TestWith(['oversized-framing', true, 2, 'invalid complete pack'])]
     public function testUnqualifiedFailureDoesNotRetry(
@@ -152,14 +215,14 @@ final class FilteredCommitPackTest extends TestCase
     }
 
     /** A second failure remains final and cannot expose the transport exception or authorize an unfiltered pack. */
-    #[TestWith(['progress', 'Git object acquisition exceeded its response limit.'])]
-    #[TestWith(['wrapped', 'Git object acquisition exceeded its response limit.'])]
+    #[TestWith(['oversized', 'Git object acquisition exceeded its response limit.'])]
+    #[TestWith(['http', 'Git object acquisition HTTP evidence could not be verified.'])]
     #[TestWith(['transport', 'Git object acquisition transport failed; details were withheld.'])]
     #[TestWith(['framing', 'Git object acquisition received an invalid complete pack response.'])]
     public function testSecondFailureStopsAcquisition(string $failure, string $message): void
     {
         $requests = [];
-        $client = $this->clientWithPackResponses($requests, ['progress', $failure]);
+        $client = $this->clientWithPackResponses($requests, ['oversized-single', $failure]);
         try {
             $client->filteredCommitPack('owner/project', str_repeat('a', 40));
         } catch (RuntimeException $error) {
@@ -172,7 +235,7 @@ final class FilteredCommitPackTest extends TestCase
     }
 
     /**
-     * Simulates direct and Symfony-wrapped callback failures and an adapter that omits progress.
+     * Preserves discovery and unfiltered callbacks, and makes filtered POST bodies available only via stream().
      *
      * @param list<array{string,string,array}> $requests Ordered requests captured without network access.
      * @param list<string>                     $results  Responses in POST order, or discovery for a failing advertisement.
@@ -180,37 +243,120 @@ final class FilteredCommitPackTest extends TestCase
     private function clientWithPackResponses(array &$requests, array $results): GitHubClient
     {
         $http = $this->createStub(HttpClientInterface::class);
+        $mode = '';
+        $filtered = false;
         $http->method('request')->willReturnCallback(function (string $method, string $url, array $options) use (
             &$requests,
+            &$mode,
+            &$filtered,
             $results
         ): ResponseInterface {
             $requests[] = [$method, $url, $options];
             $discovery = 'GET' === $method;
             $post = count($requests) - 2;
             $mode = $discovery ? ('discovery' === $results[0] ? 'discovery' : 'ok') : ($results[$post] ?? 'success');
-            self::reportProgress($mode, $options['on_progress']);
-            if ('transport' === $mode) {
-                throw new TransportException('Git object acquisition exceeded its response limit.');
+            $filtered = !$discovery && str_contains($options['body'], " filter\n");
+            if (!$filtered) {
+                self::assertArrayNotHasKey('buffer', $options);
+                self::reportProgress($mode, $options['on_progress']);
             }
-            $response = $this->createStub(ResponseInterface::class);
-            $response->method('getStatusCode')->willReturn('http' === $mode ? 403 : 200);
+            $response = $this->createMock(ResponseInterface::class);
             $media = 'application/x-git-upload-pack-' . ($discovery ? 'advertisement' : 'result');
-            $response->method('getHeaders')->willReturn(['content-type' => ['media' === $mode ? 'text/html' : $media]]);
-            $response->method('getContent')->willReturnCallback(static fn(): string => match ($mode) {
-                'ok' => "001e# service=git-upload-pack\n0000HEAD\0filter no-progress\n",
-                'content' => str_pad("0008NAK\nPACK", 67_108_865, 'x'),
-                'oversized-framing' => str_pad("0008NAK\ninvalid", 67_108_865, 'x'),
-                'framing' => "0008NAK\ninvalid",
-                default => "0008NAK\nPACK" . str_repeat('x', 28),
-            });
+            $headers = ['content-type' => ['media' === $mode ? 'text/html' : $media]];
+            $response->method('getStatusCode')->willReturn('http' === $mode ? 403 : 200);
+            $response->method('getHeaders')->willReturn('missing-media' === $mode ? [] : $headers);
+            if (!in_array($mode, ['ok', 'success', 'exact-limit'], true)) {
+                $response->expects(self::once())->method('cancel');
+            }
+            if (!$filtered) {
+                $bytes = $discovery ? "001e# service=git-upload-pack\n0000HEAD\0filter no-progress\n"
+                    : str_pad("0008NAK\nPACK", 'oversized' === $mode ? 67_108_865 : 40, 'x');
+                $response->expects(self::once())->method('getContent')->with(false)->willReturn($bytes);
+
+                return $response;
+            }
+            self::assertFalse($options['buffer']);
+            $response->expects(self::never())->method('getContent');
 
             return $response;
+        });
+        $http->method('stream')->willReturnCallback(static function (ResponseInterface $response) use (
+            &$mode,
+            &$filtered
+        ): ResponseStream {
+            self::assertTrue($filtered, 'Discovery and legacy adapters must not require streaming.');
+            self::assertNotContains($mode, ['http', 'media', 'missing-media']);
+
+            return new ResponseStream(self::chunks($response, $mode));
         });
 
         return new GitHubClient($http, 'synthetic');
     }
 
-    /** Replays progress before status inspection, including a final advertised length after a short download. */
+    /**
+     * Delivers real wire bytes and detects reads beyond the first provable framing or size failure.
+     *
+     * @return Generator<ResponseInterface,DataChunk|ErrorChunk>
+     */
+    private static function chunks(ResponseInterface $response, string $mode): Generator
+    {
+        yield $response => new FirstChunk();
+        if ('oversized-single' === $mode) {
+            yield $response => new DataChunk(0, str_pad("0008NAK\nPACK", 67_108_865, 'x'));
+            self::fail('An oversized first chunk must cancel the response.');
+        }
+        yield $response => new DataChunk(0, '0008N');
+        if ('short-prefix' === $mode) {
+            yield $response => new LastChunk(5);
+
+            return;
+        }
+        yield $response => new DataChunk(5, "AK\nPA");
+        if ('oversized-framing' === $mode || 'oversized-split' === $mode) {
+            $suffix = 'oversized-framing' === $mode ? 'XX' : 'CK';
+            yield $response => new DataChunk(10, str_pad($suffix, 67_108_855, 'x'));
+            self::fail('The prefix must be classified before retrying or reading another chunk.');
+        }
+        if ('framing' === $mode) {
+            yield $response => new DataChunk(10, 'XX');
+            self::fail('A malformed pack must be cancelled immediately.');
+        }
+        yield $response => new DataChunk(10, 'CK');
+        if ('timeout' === $mode) {
+            yield $response => new ErrorChunk(12, 'synthetic timeout');
+            self::fail('Reading must stop at the failed chunk.');
+        }
+        if ('truncated' === $mode || 'truncated-wrapped' === $mode) {
+            $cause = 'truncated-wrapped' === $mode ? new GitPackResponseLimitException() : null;
+
+            throw new TransportException('synthetic truncated response', 0, $cause);
+        }
+        if ('transport' === $mode) {
+            throw new TransportException('Git object acquisition exceeded its response limit.');
+        }
+        if ('oversized' === $mode || 'exact-limit' === $mode) {
+            $block = str_repeat('x', 65_536);
+            for ($offset = 12; $offset + 65_536 <= 67_108_864; $offset += 65_536) {
+                yield $response => new DataChunk($offset, $block);
+            }
+            yield $response => new DataChunk($offset, substr($block, 12));
+            if ('oversized' === $mode) {
+                yield $response => new DataChunk(67_108_864, 'x');
+                self::fail('Reading must stop at the first excess byte.');
+            }
+            yield $response => new LastChunk(67_108_864);
+
+            return;
+        }
+        $data = str_repeat('x', 'short' === $mode ? 27 : 28);
+        yield $response => new DataChunk(12, $data);
+        if ('missing-last' === $mode) {
+            return;
+        }
+        yield $response => new LastChunk(12 + strlen($data));
+    }
+
+    /** Preserves the progress cap of discovery and legacy adapters, including wrapped transport failures. */
     private static function reportProgress(string $mode, callable $progress): void
     {
         $media = 'application/x-git-upload-pack-result';
@@ -218,19 +364,10 @@ final class FilteredCommitPackTest extends TestCase
             'success' => [67_108_864],
             'progress', 'discovery', 'wrapped' => [67_108_865],
             'measured' => [67_108_865, 67_108_865, ['size_download' => 67_108_865]],
-            'truncated', 'truncated-wrapped' => [109_358_849, 109_358_849, ['size_download' => 8192]],
             'verified-progress' => [67_108_865, 0, ['http_code' => 200, 'response_headers' => [
                 "Content-Type: {$media}",
             ]]],
             'verified-content-type' => [67_108_865, 0, ['http_code' => 200, 'content_type' => $media]],
-            'missing-media' => [67_108_865, 0, ['http_code' => 200, 'response_headers' => []]],
-            'wrong-content-type' => [67_108_865, 0, ['http_code' => 200, 'content_type' => 'text/html']],
-            'oversized-http', 'oversized-http-wrapped' => [67_108_865, 0, [
-                'http_code' => 403, 'response_headers' => ["content-type: {$media}"],
-            ]],
-            'oversized-media' => [67_108_865, 0, ['http_code' => 200, 'response_headers' => [
-                'content-type: text/html',
-            ]]],
             default => null,
         };
         if (null === $event) {
@@ -244,9 +381,6 @@ final class FilteredCommitPackTest extends TestCase
             }
 
             throw $error;
-        }
-        if (str_starts_with($mode, 'truncated')) {
-            throw new TransportException('synthetic truncated download');
         }
         self::assertSame('success', $mode, 'Oversized progress must interrupt the transfer.');
     }
