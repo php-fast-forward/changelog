@@ -7,9 +7,11 @@ checks those contributions and prepares one version PR that consolidates
 | What you need | Start here |
 | --- | --- |
 | Changelog automation on GitHub | [Guided project setup](project-installation.md) |
-| Local authoring and maintenance | Run the compiled CLI, below. |
+| Add a fragment to an existing project | [Check your contribution](#check-your-contribution) |
+| Install the local CLI | [Run the compiled CLI](#run-the-compiled-cli) |
+| Use a global command or a project shortcut | [Global installation and Composer scripts](#global-installation-and-composer-scripts) |
 | Instructions for an agent | [Install the optional skill](skills.md) |
-| Source service development | Development-only PHP services, below. |
+| Source service development | [Development-only PHP services](#development-only-php-services) |
 
 ## GitHub automation
 
@@ -50,32 +52,41 @@ Local CLI calls may instead select the package's working directory.
 
 ## Run the compiled CLI
 
-Use PHP `^8.3` with Phar and zlib, Git and Composer. The package ships a ready-built PHAR; installing
-it requires no build tool. Its Composer proxy executes the bundled CLI rather
-than loading the application's dependencies. Runtime libraries are embedded;
-only PHP and required extensions constrain the consumer graph. PHP service
-classes require a source development checkout.
+You need Git, Composer and PHP `^8.3` with iconv, JSON, Phar, tokenizer and zlib.
+The package includes a ready-to-run PHP archive (PHAR) with its own libraries.
+If `vendor/bin/changelog` is already installed, [use that version](#check-your-contribution).
 
-Select the application's reviewed release, or a published stable version for new
-adoption, and set `CHANGELOG_VERSION` to that numeric version. From the project
-you want to maintain:
+For a new installation, choose a [published release](https://github.com/php-fast-forward/changelog/releases)
+and set `CHANGELOG_VERSION` to the version number without the leading `v`.
+Run these commands from the project root.
 
 ```sh
 composer require --dev "fast-forward/changelog:$CHANGELOG_VERSION"
 vendor/bin/changelog list --raw
+```
+
+`composer require` installs Changelog as a development dependency. `list --raw`
+shows the commands available in that release. No build or `init` step is needed.
+
+## Check your contribution
+
+From the project root, describe the change as you want readers to see it in the
+release notes. For example, to record a bug fix, run the following commands.
+
+```sh
 vendor/bin/changelog help add
 vendor/bin/changelog add \
   "Fixes Markdown parsing." --category=fixed --no-interaction
 vendor/bin/changelog check --no-interaction
 ```
 
-The first command lists the available commands. `help add` explains authoring.
-`add` creates one unique `.changelog/*.md` file, and `check` validates the pending
-inventory. No `init` or local configuration file is required. Creation does not
-edit `CHANGELOG.md`, commit or push. Invalid unattended input exits nonzero
-without creating a note.
-See [fragment authoring](cli-fragments.md) for naming, metadata, commit options
-and diagnostics.
+`help add` explains the options. `add` prints the path of a new `.changelog/*.md`
+file and leaves `CHANGELOG.md` and Git history untouched. An invalid category
+causes the command to exit with an error before writing a file.
+
+`check` validates all pending fragments, including uncommitted files. Look for
+`[OK]` and a count that includes your new fragment. See [fragment authoring](cli-fragments.md)
+for valid categories, metadata and diagnostics.
 
 Run from another directory by passing the CLI's `--cwd`:
 
@@ -84,20 +95,22 @@ vendor/bin/changelog check \
   --cwd=/path/to/project --no-interaction
 ```
 
-After committing the contribution and fetching the intended baseline, compare
-its committed changes with:
+Commit the new file with your change and fetch the target branch. For a PR
+against `main`, compare the committed changes with `origin/main`.
 
 ```sh
 vendor/bin/changelog check \
   --since=origin/main --no-interaction
 ```
 
-An inherited note does not count as a new contribution. Ordinary PRs add their
-own valid fragments and preserve central history and inherited fragments.
-PR, issue and author metadata are optional; no follow-up edit is required just
-because a PR has been opened.
+If the local check passes but `--since` reports a missing fragment, verify that
+you committed the new file and selected the correct base branch. Existing
+fragments from that branch do not count toward your PR. Leave them and the
+central history unchanged. PR, issue and author metadata are optional.
 
-For a global command, install the same selected release:
+## Global installation and Composer scripts
+
+For a global command, install the same selected release.
 
 ```sh
 composer global require "fast-forward/changelog:$CHANGELOG_VERSION"
