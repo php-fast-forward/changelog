@@ -95,7 +95,7 @@ requires all of the following:
   options through scalar `Changelog-*` trailers. The source base must
   match the current live PR base exactly and be a GitHub-proven ancestor of the head.
 - With the default policy, the declared output hash matches the central blob.
-  Explicit [generated-file policies](version-pull-request.md#generated-release-files)
+  Explicit policies for [generated release files](version-pull-request.md)
   instead bind the central hash and actual generated payload hashes into one
   aggregate output fingerprint, preserving source-base modes.
   Comparison scope defaults to the central document and exact removals of the
