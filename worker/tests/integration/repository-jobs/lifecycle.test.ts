@@ -1,0 +1,85 @@
+import { env } from 'cloudflare:workers';
+import { reset, evictDurableObject, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { GitHub } from '../../../src/github';
+
+const identity = { installation: 1, repositoryId: 42 };
+const pr = { type: 'pr', pr: 7 } as const;
+const snapshot = { base: 'b'.repeat(40), head: 'c'.repeat(40), branch: 'main', policy: 'ordinary' };
+const result = { base: snapshot.base, head: snapshot.head, attempt: 1, outcome: 'valid' } as const;
+const repo = () => env.REPOSITORY_JOBS.getByName('1:42');
+
+beforeEach(async () => {
+  await reset();
+  // Keep automatic alarms in the future while stepping the scheduler manually.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(Date.now() + 3_600_000);
+  vi.spyOn(GitHub.prototype, 'snapshot').mockResolvedValue(snapshot);
+  vi.spyOn(GitHub.prototype, 'createCheck').mockResolvedValue(91);
+  vi.spyOn(GitHub.prototype, 'updateCheck').mockResolvedValue(undefined);
+  vi.spyOn(GitHub.prototype, 'readToken').mockResolvedValue('synthetic');
+  vi.spyOn(GitHub.prototype, 'dispatch').mockResolvedValue(123);
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+async function start() {
+  const stub = repo();
+  await stub.enqueue('one', identity, pr);
+  await runDurableObjectAlarm(stub);
+  await runDurableObjectAlarm(stub);
+  return vi.mocked(GitHub.prototype.dispatch).mock.calls[0][0];
+}
+
+it('persists concurrent deliveries and completes one check after eviction', async () => {
+  const stub = repo();
+  await Promise.all(['one', 'one', 'two'].map(id => stub.enqueue(id, identity, pr)));
+  await evictDurableObject(stub);
+  for (let i = 0; i < 3; i++) await runDurableObjectAlarm(repo());
+  expect(GitHub.prototype.dispatch).toHaveBeenCalledTimes(1);
+  const id = vi.mocked(GitHub.prototype.dispatch).mock.calls[0][0];
+  expect((await repo().claim(id, 999)).status).toBe(403);
+  const claims = await Promise.all([repo().claim(id, 123), repo().claim(id, 123)]);
+  expect(claims.map(r => r.status).sort()).toEqual([200, 403]);
+  expect(await claims.find(r => r.ok)!.json()).toMatchObject({ pr: 7, token: 'synthetic', head: snapshot.head });
+  expect((await repo().result(id, 123, {...result, attempt: 2})).status).toBe(403);
+  expect((await repo().result(id, 123, result)).status).toBe(202);
+  await runDurableObjectAlarm(repo());
+  expect((await repo().result(id, 123, result)).status).toBe(204);
+  expect(GitHub.prototype.updateCheck).toHaveBeenLastCalledWith(91, 'success', expect.any(String));
+});
+
+it('supersedes a late result on a new head and schedules another validation', async () => {
+  const id = await start();
+  await repo().claim(id, 123);
+  vi.mocked(GitHub.prototype.snapshot).mockResolvedValue({ ...snapshot, head: 'd'.repeat(40) });
+  await repo().result(id, 123, result);
+  await runDurableObjectAlarm(repo());
+  await runDurableObjectAlarm(repo());
+  expect(GitHub.prototype.updateCheck).toHaveBeenLastCalledWith(91, 'cancelled', expect.any(String));
+  expect(GitHub.prototype.dispatch).toHaveBeenCalledTimes(2);
+});
+
+it('refuses an unrelated object and invalidates pending claims on removal', async () => {
+  const id = await start();
+  const other = env.REPOSITORY_JOBS.getByName('1:43');
+  expect((await other.claim(id, 123)).status).toBe(403);
+  await repo().enqueue('removed', identity, { type: 'revoke' });
+  await runDurableObjectAlarm(repo());
+  expect((await repo().claim(id, 123)).status).toBe(403);
+  expect(GitHub.prototype.readToken).not.toHaveBeenCalled();
+});
+
+it('reconciles a lost response without another dispatch', async () => {
+  const dispatch = vi.mocked(GitHub.prototype.dispatch).mockRejectedValueOnce(new Error('timeout'));
+  vi.spyOn(GitHub.prototype, 'reconcile').mockResolvedValue(123);
+  const id = await start();
+  await runInDurableObject(repo(), (_instance, state) => {
+    state.storage.sql.exec('UPDATE work SET due = 0 WHERE key = ?', id);
+  });
+  await runDurableObjectAlarm(repo());
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  expect((await repo().claim(id, 123)).status).toBe(200);
+});

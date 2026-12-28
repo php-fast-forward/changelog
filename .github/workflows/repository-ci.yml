@@ -514,6 +514,27 @@ jobs:
         if: needs.impact.outputs.runtime == 'true' && startsWith(matrix.os, 'ubuntu-')
         run: composer test:workflows
 
+      - name: Set Up Node.js For The Worker
+        if: &worker-checks needs.impact.outputs.runtime == 'true' && matrix.os == 'ubuntu-latest' && matrix.php == '8.5'
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Test And Bundle The Worker Locally
+        if: *worker-checks
+        working-directory: worker
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          npm ci
+          npm run types
+          git diff --exit-code -- worker-configuration.d.ts
+          npm run check
+          npm run test:unit
+          npm run test:integration
+          npx --no-install wrangler deploy --env staging --dry-run
+
       - name: Upload Native Line Coverage From This Run
         if: >-
           ${{ needs.impact.outputs.runtime == 'true' && success() && (matrix.os == 'ubuntu-latest' && matrix.php == '8.5') &&

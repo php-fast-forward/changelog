@@ -19,7 +19,8 @@ workflow consolidates them into `CHANGELOG.md`.
 - [Reusable lifecycle](reusable-lifecycle.md), the complete
   [workflow and Action parameter reference](workflow-reference.md),
   [individual recipes](github-actions.md) and [workflow map](automation-map.md)
-- [GitHub App credentials](github-app.md) and [validation policies](policies.md)
+- [Validate public PRs with the Changelog App](github-app-validation.md) without a caller workflow
+- [GitHub App credentials for existing workflows](github-app.md) and [validation policies](policies.md)
 - [GitHub Actions event policy setup and blocked runs](actions-event-policy.md)
 - [Version PRs and title customization](version-pull-request.md),
   [approved publication](publication.md) and [local transaction recovery](release-receipts.md)

@@ -1,0 +1,37 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "changelog-app-local",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-07-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "secrets": {
+    "required": [
+      "REPOSITORIES", "WEBHOOK_SECRET", "APP_ID", "APP_PRIVATE_KEY", "APP_URL",
+      "DISPATCH_APP_ID", "DISPATCH_PRIVATE_KEY", "DISPATCH_INSTALLATION_ID",
+      "DISPATCH_ACTOR_ID", "EXECUTOR_REPOSITORY_ID", "EXECUTOR_SHA"
+    ]
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "REPOSITORY_JOBS", "class_name": "RepositoryJobs" }]
+  },
+  "exports": { "RepositoryJobs": { "type": "durable-object", "storage": "sqlite" } },
+  "env": {
+    "staging": {
+      "name": "changelog-app-staging",
+      "workers_dev": true,
+      "preview_urls": false,
+      "secrets": {
+        "required": [
+          "REPOSITORIES", "WEBHOOK_SECRET", "APP_ID", "APP_PRIVATE_KEY", "APP_URL",
+          "DISPATCH_APP_ID", "DISPATCH_PRIVATE_KEY", "DISPATCH_INSTALLATION_ID",
+          "DISPATCH_ACTOR_ID", "EXECUTOR_REPOSITORY_ID", "EXECUTOR_SHA"
+        ]
+      },
+      "durable_objects": {
+        "bindings": [{ "name": "REPOSITORY_JOBS", "class_name": "RepositoryJobs" }]
+      }
+    }
+  }
+}

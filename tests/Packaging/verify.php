@@ -291,7 +291,7 @@ function verifyArchive(string $packageRoot, string $fixtureRoot, array $environm
     execute(['git', 'archive', '--format=tar', '--output=' . $archive, 'HEAD'], $source, $environment);
     $listing = execute(['tar', '-tf', $archive], $source, $environment);
     $entries = preg_split('/\R/', trim($listing['stdout']));
-    foreach (['.agents/', '.claude/', 'scripts/', 'tests/', 'docs/', 'src/', 'bin/'] as $excluded) {
+    foreach (['.agents/', '.claude/', 'scripts/', 'tests/', 'worker/', 'docs/', 'src/', 'bin/'] as $excluded) {
         verify(
             [] === array_filter($entries, static fn(string $entry): bool => str_starts_with($entry, $excluded)),
             'Development surface leaked into the archive: ' . $excluded,
