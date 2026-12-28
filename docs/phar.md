@@ -65,6 +65,18 @@ backend. The PHAR supplies neither an interpreter, extensions nor Git.
 
 ## Qualification and guarded refresh
 
+Run `composer test:phar` from a development checkout to exercise the tracked
+`dist/changelog` in disposable projects. To check a specific build, set
+`CHANGELOG_PHAR_CANDIDATE` to the executable's path for that run.
+
+```sh
+CHANGELOG_PHAR_CANDIDATE="$RUNTIME/dist/changelog" composer test:phar
+```
+
+For an explicit candidate, the `phar` suite also compares the command names
+exposed by the executable and the source CLI. CI passes the same build to the
+platform and packaging tests. Testing a candidate leaves the tracked file intact.
+
 `repository-ci.yml` compiles only for an open, native-verified managed version
 PR in this repository. Ordinary source PRs, main pushes and manual runs without
 that PR retain source quality, integration/component and fresh Composer packaging

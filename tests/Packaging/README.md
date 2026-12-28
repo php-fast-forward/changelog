@@ -6,9 +6,10 @@ To use the PHP service classes, [work from a development checkout](../../docs/ad
 
 ## Run the checks
 
-From the repository root, run the local and global Composer installation tests
-in disposable projects. Use PHP `^8.3` with Phar and zlib, Composer 2, Git,
-tar and RTK on `PATH`.
+From the repository root, run the PHPUnit `packaging` suite with
+`vendor/bin/phpunit --testsuite packaging` or the Composer commands below.
+The suite tests local and global Composer installations in disposable projects.
+Use PHP `^8.3` with Phar and zlib, Composer 2, Git, tar and RTK on `PATH`.
 
 ```sh
 composer test:packaging
@@ -20,7 +21,7 @@ The default `highest` mode runs `composer install`. The second command uses
 Both modes leave the checkout's lock file untouched. CI runs both on PHP 8.3
 with `CHANGELOG_PACKAGING_DIRECT=1` to run the fixture commands without RTK.
 
-The [fixture](verify.php) copies tracked and unignored files into a temporary
+The [packaging fixture](PackagingFixture.php) copies tracked and unignored files into a temporary
 Git repository and creates an archive using [`.gitattributes`](../../.gitattributes).
 Composer installs the extracted archive as a path repository with
 `symlink: false` and a synthetic version of `0.6.0`. Each installation must
