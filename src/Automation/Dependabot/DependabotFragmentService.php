@@ -117,9 +117,12 @@ final readonly class DependabotFragmentService implements DependabotFragmentServ
                 ', ',
                 array_map(static fn(string $name): string => '`' . $name . '`', $input->packageNames),
             );
-            $legacyDescription = ('pt-BR' === $options->locale ? 'Atualizar dependências: ' : 'Update dependencies: ') . $packages . '.';
+            $renovate = 'renovate[bot]' === $input->bot;
+            $legacyDescription = $renovate
+                ? ('pt-BR' === $options->locale ? 'Atualizar dependências com Renovate.' : 'Update dependencies with Renovate.')
+                : ('pt-BR' === $options->locale ? 'Atualizar dependências: ' : 'Update dependencies: ') . $packages . '.';
             $title = $this->literalTitle($pr['title'] ?? null);
-            $description = null === $title ? $legacyDescription : $title . "\n\n" . $legacyDescription;
+            $description = null === $title ? $legacyDescription : ($renovate ? $title : $title . "\n\n" . $legacyDescription);
             $contents = $this->renderFragment($id, $category, $input, $description);
             $readPath = GitHubEvidence::contentsPath($repository, $path, $input->expectedHeadSha);
             $existing = $this->github->request('GET', $readPath);
@@ -200,11 +203,16 @@ final readonly class DependabotFragmentService implements DependabotFragmentServ
             || [] !== array_intersect(explode('/', $options->fragmentDirectory), ['.', '..'])
             || ! GitHubEvidence::sha(
                 $input->expectedHeadSha,
-            ) || $input->pullRequest < 1 || [] === $input->packageNames
+            ) || $input->pullRequest < 1 || ('dependabot[bot]' === $input->bot && [] === $input->packageNames)
         ) {
             return new DependabotFragmentResult('refused', $path, null, [
                 'Dependabot writes require an explicit repository, validated metadata and a canonical repository-relative fragment directory.',
             ]);
+        }
+
+        // Renovate's configuration owns dependency selection; do not infer its scope from PR prose.
+        if ('renovate[bot]' === $input->bot) {
+            return null;
         }
 
         if ((! $input->includeDev && 'direct:development' === $input->dependencyType)

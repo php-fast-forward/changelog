@@ -130,15 +130,17 @@ final class DependabotInputFactoryTest extends TestCase
         );
     }
 
-    /** Only the verified skills route is supported for official Renovate; it never grants security classification. */
+    /** Renovate does not supply Dependabot metadata; policy and ecosystem selection belong to Renovate. */
     #[Test]
-    #[TestWith(['renovate[bot]', 'github-skills', 'direct:development', [], true])]
-    #[TestWith(['renovate[bot]', 'composer', 'direct:development', [], false])]
-    #[TestWith(['renovate[bot]', 'github-skills', 'direct:production', [], false])]
-    #[TestWith(['renovate[bot]', 'github-skills', 'direct:development', [9], false])]
-    #[TestWith(['foreign[bot]', 'github-skills', 'direct:development', [], false])]
+    #[TestWith(['renovate[bot]', [], '', '', [], true])]
+    #[TestWith(['renovate[bot]', ['owner/package'], '', '', [], false])]
+    #[TestWith(['renovate[bot]', [], 'composer', '', [], false])]
+    #[TestWith(['renovate[bot]', [], '', 'direct:development', [], false])]
+    #[TestWith(['renovate[bot]', [], '', '', [9], false])]
+    #[TestWith(['foreign[bot]', [], '', '', [], false])]
     public function verifiesTheDependencyBotContract(
         string $bot,
+        array $names,
         string $ecosystem,
         string $type,
         array $alerts,
@@ -147,15 +149,7 @@ final class DependabotInputFactoryTest extends TestCase
         if (! $valid) {
             $this->expectException(RuntimeException::class);
         }
-        $input = $this->factory()->create(
-            7,
-            str_repeat('a', 40),
-            ['owner/package'],
-            $type,
-            $ecosystem,
-            $alerts,
-            bot: $bot,
-        );
+        $input = $this->factory()->create(7, str_repeat('a', 40), $names, $type, $ecosystem, $alerts, bot: $bot);
         self::assertSame($bot, $input->bot);
     }
 

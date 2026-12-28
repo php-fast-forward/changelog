@@ -332,11 +332,11 @@ Each Action accepts its applicable shared rows and all its rows below:
 | Feedback | `base-branch` | `${{ github.event.repository.default_branch }}` | Maintained release line. |
 | Feedback | `publish-status` | `'false'` | Write the exact-head commit status when `'true'`; this Action does not post a comment itself. |
 | Dependabot | `pull-request` | Required | Verified Dependabot PR number. |
-| Dependabot | `bot` | `dependabot[bot]` | Verified Bot login; `renovate[bot]` supports GitHub skill updates. |
+| Dependabot | `bot` | `dependabot[bot]` | Verified Bot login; `renovate[bot]` records updates from any Renovate manager. |
 | Dependabot | `expected-head-sha` | Required | Immutable inspected head; the reusable calls this input `head-sha`. |
-| Dependabot | `dependency-names` | Required | Comma-separated package names from verified metadata. |
-| Dependabot | `dependency-type` | Required | Verified `direct:production`, `direct:development` or `indirect`. |
-| Dependabot | `ecosystem` | Required | Verified package ecosystem. |
+| Dependabot | `dependency-names` | Required for Dependabot; empty for Renovate | Comma-separated verified Dependabot package names. |
+| Dependabot | `dependency-type` | Required for Dependabot; empty for Renovate | Verified `direct:production`, `direct:development` or `indirect`. |
+| Dependabot | `ecosystem` | Required for Dependabot; empty for Renovate | Verified Dependabot package ecosystem. |
 | Dependabot | `security-alert-numbers` | `'[]'` | Trusted PR-associated alert-number JSON array. |
 | Dependabot | `include-dev` | `'true'` | Include development dependency updates. |
 | Dependabot | `include-actions` | `'true'` | Include GitHub Actions updates. |

@@ -126,37 +126,34 @@ After an automated dependency commit, pass its verified new head; omitting
 immutable within that validation. Do not add this caller alongside the lifecycle's
 feedback for the same events.
 
-## Renovate skill fragments
+## Renovate fragments
 
-The lifecycle also accepts same-repository PRs from the official `renovate[bot]`
-account. It uses the existing dependency-fragment service and feedback job;
-consumers using `changelog.yml` need no additional workflow. Adopt a published
-version containing this capability and its rebuilt, qualified PHAR before
-expecting it in a consumer. A source-only revision with the older executable
-does not provide Renovate support.
+The lifecycle accepts same-repository PRs from the official `renovate[bot]`
+account for any ecosystem, manager or update type selected by Renovate. It uses
+the existing dependency-fragment service and feedback job; consumers using
+`changelog.yml` need no additional workflow. Adopt a published version containing
+this capability and its rebuilt, qualified PHAR before expecting it in a consumer.
+A source-only revision with the older executable does not provide Renovate support.
 
-This route supports GitHub skill-source updates in root `skills.json`: only
-`ref` changes to existing GitHub sources are accepted. Sources, selections,
-local directories and all other manifest settings must remain unchanged. The
-collector reads the complete changed-file list and both immutable manifests
-through the API, verifies the official Bot identity and rechecks the PR snapshot.
-Unsupported managers or mixed code changes fail closed. No PR-head code runs.
+Changelog verifies the live official Bot identity, repository and exact PR head,
+then creates one `renovate-<PR>.md` fragment from the sanitized PR title. It never
+executes the head or interprets its files, body or labels as dependency/security
+metadata. The PR creator identifies the update source; it does not prove the
+authorship of every commit. Review the complete PR normally.
 
-One `renovate-<PR>.md` fragment records verified package names, `changed`/`patch`,
-and the Renovate author. Repeated runs preserve identical content and explicit
-impact selections; manual content is never overwritten. These skill dependencies
-are development dependencies, so `include-dev: false` filters them. No alert
-permission or security classification is inferred from Renovate prose or labels.
-The public dependency action keeps its existing `dependabot` name and defaults;
-its optional `bot` input selects the verified Renovate route.
+Renovate's configuration owns update selection. The `include-dev` and
+`include-actions` switches apply only to verified Dependabot metadata, not to
+Renovate. Renovate notes default to `changed`/`patch`; impact remains reviewable
+and security classification is not inferred. Repeated runs preserve identical
+content and explicit impact selections; manual content is never overwritten.
+The public dependency action retains its existing `dependabot` name/defaults;
+its optional `bot` input selects Renovate, leaving Dependabot metadata inputs empty.
 
-Renovate updates the declaration, not local generated skill files. Version
-`skills.json` and the manager's existing Composer lock; keep installed `.agents/`
-copies ignored. An approved local Composer install/update with auto-sync enabled,
-or the manager's explicit `composer skills:update`, synchronizes the selected
-refs. Some manager versions skip automatic synchronization in CI; inspect its
-report rather than assuming a green Composer command updated the payload. See
-[Composer skill lifecycle](composer-skills.md).
+For projects using `llm/skills`, the installed payload remains separate from a
+Renovate manifest update: version `skills.json` and the manager's Composer lock;
+keep generated `.agents/` copies ignored. An approved local Composer operation
+with auto-sync enabled, or explicit `composer skills:update`, synchronizes the
+selected refs. See [Composer skill lifecycle](composer-skills.md).
 
 ## Dependabot fragments
 

@@ -61,20 +61,20 @@ inputs:
     required: true
 
   bot:
-    description: "Verified dependency Bot login; Dependabot by default, or official Renovate for GitHub skill updates."
+    description: "Verified dependency Bot login; Dependabot by default, or official Renovate."
     default: "dependabot[bot]"
 
   dependency-names:
-    description: "Comma-separated package names from verified Dependabot metadata."
-    required: true
+    description: "Comma-separated verified Dependabot package names; empty for Renovate."
+    default: ""
 
   dependency-type:
-    description: "Verified direct:production, direct:development or indirect metadata."
-    required: true
+    description: "Verified Dependabot dependency scope; empty for Renovate."
+    default: ""
 
   ecosystem:
-    description: "Verified package ecosystem."
-    required: true
+    description: "Verified Dependabot package ecosystem; empty for Renovate."
+    default: ""
 
   security-alert-numbers:
     description: "JSON array of associated current security alert IDs supplied by a trusted collector."

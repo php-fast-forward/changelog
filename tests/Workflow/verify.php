@@ -2111,7 +2111,6 @@ $assertions += 9;
 $dispatchFixtures = new Process([
     'node', '--test',
     $root . '/tests/Workflow/dependabot-dispatch.test.cjs',
-    $root . '/tests/Workflow/renovate-metadata.cjs',
     $root . '/tests/Workflow/pr-checkout.test.cjs',
 ], $root);
 $dispatchFixtures->setTimeout(30);

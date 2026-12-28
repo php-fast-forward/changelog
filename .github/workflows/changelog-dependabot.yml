@@ -282,21 +282,6 @@ jobs:
           skip-verification: 'false'
           skip-commit-verification: 'false'
 
-      - name: Collect Verified Renovate Metadata
-        if: github.event_name == 'pull_request_target' && github.event.pull_request.user.login == 'renovate[bot]'
-        id: renovate-metadata
-        uses: actions/github-script@v9.0.0
-        env:
-          FF_PR_NUMBER: ${{ inputs.pull-request }}
-          FF_HEAD_SHA: ${{ inputs.head-sha }}
-          FF_REPOSITORY: ${{ inputs.repository || github.repository }}
-          FF_FRAGMENT_DIRECTORY: ${{ inputs.fragment-directory }}
-        with:
-          github-token: ${{ steps.auth.outputs.token }}
-          script: |
-            const { collect } = require('./.changelog-runtime/.github/scripts/renovate-metadata.cjs');
-            await collect({ github, context, core });
-
       - name: Run The Shared Dependency Action
         id: operation
         uses: ./.changelog-runtime/.github/actions/dependabot
@@ -317,6 +302,6 @@ jobs:
           security-alert-numbers: ${{ inputs.security-alert-numbers }}
           include-dev: ${{ inputs.include-dev }}
           include-actions: ${{ inputs.include-actions }}
-          dependency-names: ${{ steps.renovate-metadata.outputs.dependency-names || steps.dispatch-metadata.outputs.dependency-names || steps.metadata.outputs.dependency-names }}
-          dependency-type: ${{ steps.renovate-metadata.outputs.dependency-type || steps.dispatch-metadata.outputs.dependency-type || steps.metadata.outputs.dependency-type }}
-          ecosystem: ${{ steps.renovate-metadata.outputs.package-ecosystem || steps.dispatch-metadata.outputs.package-ecosystem || steps.metadata.outputs.package-ecosystem }}
+          dependency-names: ${{ steps.dispatch-metadata.outputs.dependency-names || steps.metadata.outputs.dependency-names }}
+          dependency-type: ${{ steps.dispatch-metadata.outputs.dependency-type || steps.metadata.outputs.dependency-type }}
+          ecosystem: ${{ steps.dispatch-metadata.outputs.package-ecosystem || steps.metadata.outputs.package-ecosystem }}

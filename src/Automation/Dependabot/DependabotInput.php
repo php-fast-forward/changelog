@@ -23,9 +23,9 @@ final readonly class DependabotInput
      *
      * @param int          $pullRequest          Positive pull-request number associated with the approved automation snapshot.
      * @param string       $expectedHeadSha      Complete Dependabot PR head bound to the verified metadata snapshot.
-     * @param list<string> $packageNames         Explicit updated package identifiers collected from verified Dependabot
+     * @param list<string> $packageNames         Explicit updated package identifiers (empty for Renovate) collected from verified Dependabot
      *                                           metadata.
-     * @param string       $dependencyType       Verified production, development or indirect dependency scope.
+     * @param string       $dependencyType       Verified Dependabot scope; empty for Renovate.
      * @param string       $ecosystem            Verified dependency ecosystem, with the upstream GitHub Actions alias normalized by the
      *                                           factory.
      * @param list<int>    $securityAlertNumbers Positive PR-associated alert numbers that require current matching

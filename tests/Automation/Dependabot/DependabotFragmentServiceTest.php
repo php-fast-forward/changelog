@@ -95,13 +95,13 @@ final class DependabotFragmentServiceTest extends TestCase
     #[TestWith(['race'])]
     #[TestWith(['fork'])]
     #[TestWith(['identity'])]
-    #[TestWith(['filtered'])]
     public function renovateRetainsCreateOnlyAndSnapshotGuarantees(string $case): void
     {
-        $input = new DependabotInput(7, str_repeat('a', 40), [
-            'package/name',
-        ], 'direct:development', 'github-skills', includeDev: 'filtered' !== $case, bot: 'renovate[bot]');
-        $pr = $this->pr('renovate[bot]', 'Bot', 'renovate/github-skills');
+        $input = new DependabotInput(7, str_repeat(
+            'a',
+            40,
+        ), [], '', '', includeDev: false, includeActions: false, bot: 'renovate[bot]');
+        $pr = $this->pr('renovate[bot]', 'Bot', 'renovate/dependencies');
         $fresh = $pr;
         if ('race' === $case) {
             $fresh['head']['sha'] = str_repeat('d', 40);
@@ -110,8 +110,8 @@ final class DependabotFragmentServiceTest extends TestCase
             $pr['head']['repo']['id'] = 999;
         }
         $canonical = str_replace([
-            'dependabot-7', 'dependabot[bot]'],
-            ['renovate-7', 'renovate[bot]'],
+            'dependabot[bot]', 'Update dependencies: `package/name`.'],
+            ['renovate[bot]', 'Update dependencies with Renovate.'],
             self::LEGACY_FRAGMENT,
         );
         $existing = match ($case) {
@@ -140,6 +140,35 @@ final class DependabotFragmentServiceTest extends TestCase
             self::assertSame(VersionImpact::Patch, $this->changes[6]);
             self::assertSame($canonical, base64_decode($this->writes()[0][2]['content'], true));
         }
+    }
+
+    /** Renovate owns update policy for every manager; Changelog records its verified title without parsing package files. */
+    #[Test]
+    #[TestWith(['chore(deps): update npm dependency lodash to v4.17.24'])]
+    #[TestWith(['chore(deps): update composer dependency symfony/console to v7.4.3'])]
+    #[TestWith(['chore(deps): update docker image nginx to v1.30'])]
+    #[TestWith(['chore(deps): update GitHub Action actions/checkout to v7'])]
+    #[TestWith(['chore(deps): update custom datasource and generated files'])]
+    public function renovateUsesTheVerifiedTitleForAnyUpdate(string $title): void
+    {
+        $input = new DependabotInput(7, str_repeat('a', 40), [], '', '', bot: 'renovate[bot]');
+        $pr = $this->pr('renovate[bot]', 'Bot', 'renovate/any-manager');
+        $pr['title'] = $title;
+        $pr['body'] = 'security major foreign/package';
+        $pr['labels'] = [['name' => 'security']];
+        $result = $this->service(
+            $input,
+            prs: [$pr, $pr],
+            account: $this->account('renovate[bot]', 'Bot', 101),
+        )->synchronize(
+            $this->options(),
+            $input,
+        );
+        self::assertSame('created', $result->status);
+        self::assertSame($title, $this->changes[5]);
+        self::assertSame(Category::Changed, $this->changes[1]);
+        self::assertSame(VersionImpact::Patch, $this->changes[6]);
+        self::assertCount(5, $this->calls);
     }
 
     #[Test]
