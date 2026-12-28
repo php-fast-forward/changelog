@@ -18,7 +18,10 @@ beforeEach(async () => {
   vi.spyOn(GitHub.prototype, 'createCheck').mockResolvedValue(91);
   vi.spyOn(GitHub.prototype, 'updateCheck').mockResolvedValue(undefined);
   vi.spyOn(GitHub.prototype, 'readToken').mockResolvedValue('synthetic');
-  vi.spyOn(GitHub.prototype, 'dispatch').mockResolvedValue(123);
+  vi.spyOn(GitHub.prototype, 'dispatch').mockImplementation(async (_, beforeSend) => {
+    beforeSend();
+    return 123;
+  });
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -110,8 +113,50 @@ it('keeps a rerun separate from the original failure on the same commit', async 
   expect(GitHub.prototype.updateCheck).toHaveBeenLastCalledWith(92, 'timed_out', expect.any(String));
 });
 
+it.each(['rerun', 'close', 'revoke'])('expires completed jobs and handles %s on the latest check', async action => {
+  const id = await start();
+  await repo().claim(id, 123);
+  await repo().result(id, 123, result);
+  await runDurableObjectAlarm(repo());
+  vi.advanceTimersByTime(8 * 86_400_000);
+  await runDurableObjectAlarm(repo());
+  await runDurableObjectAlarm(repo());
+  await runInDurableObject(repo(), (_, state) => {
+    expect(state.storage.kv.get(id)).toBeUndefined();
+    expect(state.storage.kv.get('check:91')).toBe(7);
+  });
+  if (action !== 'rerun') {
+    if (action === 'close') vi.mocked(GitHub.prototype.snapshot).mockResolvedValueOnce(null);
+    await repo().enqueue('end', identity, action === 'close' ? pr : { type: 'revoke' });
+    await runDurableObjectAlarm(repo());
+  }
+  vi.mocked(GitHub.prototype.createCheck).mockResolvedValue(92);
+  await repo().enqueue('again', identity, { type: 'rerun', check: 91 });
+  await runDurableObjectAlarm(repo());
+  if (action === 'rerun') await runDurableObjectAlarm(repo());
+  expect(GitHub.prototype.dispatch).toHaveBeenCalledTimes(action === 'rerun' ? 2 : 1);
+  await runInDurableObject(repo(), (_, state) => {
+    expect(state.storage.kv.get('check:91')).toBeUndefined();
+  });
+});
+
+it('retries preparation when dispatch has not been sent', async () => {
+  const dispatch = vi.mocked(GitHub.prototype.dispatch).mockRejectedValueOnce(new Error('token unavailable'));
+  const reconcile = vi.spyOn(GitHub.prototype, 'reconcile').mockResolvedValue(456);
+  const id = await start();
+  vi.advanceTimersByTime(3000);
+  await runDurableObjectAlarm(repo());
+  expect(dispatch).toHaveBeenCalledTimes(2);
+  expect(GitHub.prototype.createCheck).toHaveBeenCalledTimes(1);
+  expect(reconcile).not.toHaveBeenCalled();
+  expect((await repo().claim(id, 123)).status).toBe(200);
+});
+
 it('reconciles a lost response without another dispatch', async () => {
-  const dispatch = vi.mocked(GitHub.prototype.dispatch).mockRejectedValueOnce(new Error('timeout'));
+  const dispatch = vi.mocked(GitHub.prototype.dispatch).mockImplementationOnce(async (_, beforeSend) => {
+    beforeSend();
+    throw new Error('timeout');
+  });
   vi.spyOn(GitHub.prototype, 'reconcile').mockResolvedValue(123);
   const id = await start();
   await runInDurableObject(repo(), (_instance, state) => {

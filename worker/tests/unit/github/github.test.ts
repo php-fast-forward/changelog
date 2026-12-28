@@ -140,7 +140,9 @@ describe('check ownership', () => {
 describe('central workflow', () => {
   it('dispatches only the opaque ID with a separate installation', async () => {
     send({ object: { sha: base } }); grant(actions, central); send({ workflow_run_id: 32 });
-    expect(await client.dispatch('job')).toBe(32);
+    const beforeSend = vi.fn();
+    expect(await client.dispatch('job', beforeSend)).toBe(32);
+    expect(beforeSend).toHaveBeenCalledOnce();
     expect(request(1)).toMatchObject({
       url: 'https://api.github.com/app/installations/3/access_tokens', headers: { Authorization: 'Bearer app-2' },
       body: { repository_ids: [5], permissions: actions },
@@ -151,8 +153,37 @@ describe('central workflow', () => {
 
   it('does not dispatch an unreviewed central revision', async () => {
     send({ object: { sha: head } });
-    await expect(client.dispatch('job')).rejects.toThrow('requires review');
+    const beforeSend = vi.fn();
+    await expect(client.dispatch('job', beforeSend)).rejects.toThrow('requires review');
+    expect(beforeSend).not.toHaveBeenCalled();
     expect(http).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves dispatch retryable when the revision or installation lookup fails', async () => {
+    const beforeSend = vi.fn();
+    http.mockRejectedValueOnce(new Error('Revision unavailable'));
+    await expect(client.dispatch('job', beforeSend)).rejects.toThrow('Revision unavailable');
+    send({ object: { sha: base } });
+    http.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await expect(client.dispatch('job', beforeSend)).rejects.toMatchObject({ status: 503 });
+    expect(beforeSend).not.toHaveBeenCalled();
+  });
+
+  it('marks the dispatch immediately before a POST that loses its response', async () => {
+    send({ object: { sha: base } }); grant(actions, central);
+    const beforeSend = vi.fn(() => http.mock.calls.length);
+    http.mockRejectedValueOnce(new Error('Response lost'));
+    await expect(client.dispatch('job', beforeSend)).rejects.toThrow('Response lost');
+    expect(beforeSend).toHaveBeenCalledOnce();
+    expect(beforeSend).toHaveReturnedWith(2);
+    expect(request(2)).toMatchObject({ method: 'POST', url: expect.stringMatching(/\/dispatches$/) });
+  });
+
+  it('does not send the request if recording the dispatch fails', async () => {
+    send({ object: { sha: base } }); grant(actions, central);
+    await expect(client.dispatch('job', () => { throw new Error('Storage unavailable'); }))
+      .rejects.toThrow('Storage unavailable');
+    expect(http).toHaveBeenCalledTimes(2);
   });
 
   it('ignores wrong actors, revisions and reruns and refuses ambiguous matches', async () => {

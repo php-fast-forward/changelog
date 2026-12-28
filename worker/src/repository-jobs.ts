@@ -23,6 +23,7 @@ type Job = {
   result?: JobResult;
   closed?: boolean;
 };
+type Current = string | (Required<Pick<Job, 'check' | 'attempt' | 'revision'>> & { closed: true });
 type Work = JobEvent | { type: 'job'; id: string };
 type Task = { key: string; body: string; tries: number; due: number };
 
@@ -80,14 +81,15 @@ export class RepositoryJobs extends DurableObject<Env> {
   }
 
   private async refresh(api: GitHub, target: Target, pr: number, retryCheck?: number) {
-    const previous = this.kv.get<string>(`pr:${pr}`);
-    const prior = previous ? this.kv.get<Job>(previous) : undefined;
+    const previous = this.kv.get<Current>(`pr:${pr}`);
+    const prior = typeof previous === 'string' ? this.kv.get<Job>(previous) : previous;
     if (retryCheck && prior?.check !== retryCheck) return;
     const snapshot = await api.snapshot(pr);
     const eligible = snapshot && snapshot.branch === target.branch;
     const revision = eligible ? await this.revision(target, snapshot) : '';
     if (prior && !retryCheck && prior.revision === revision && (!prior.closed || prior.check)) return;
     if (prior && !prior.closed) await this.close(api, prior, 'cancelled', 'The pull request changed.');
+    if (prior?.check) this.kv.delete(`check:${prior.check}`);
     if (!eligible) {
       this.kv.delete(`pr:${pr}`);
       return;
@@ -116,7 +118,7 @@ export class RepositoryJobs extends DurableObject<Env> {
     if (!job.check) {
       job.check = await api.createCheck(job.head, job.id);
       this.kv.put(job.id, job);
-      this.kv.put(`check:${job.check}`, job.id);
+      this.kv.put(`check:${job.check}`, job.pr);
     }
     // Record intent first. After a lost response, only reconcile the original dispatch.
     if (job.dispatched) {
@@ -124,9 +126,10 @@ export class RepositoryJobs extends DurableObject<Env> {
       if (!run) throw new Error('Dispatch unconfirmed');
       job.run = run;
     } else {
-      job.dispatched = true;
-      this.kv.put(job.id, job);
-      job.run = await api.dispatch(job.id);
+      job.run = await api.dispatch(job.id, () => {
+        job.dispatched = true;
+        this.kv.put(job.id, job);
+      });
     }
     this.kv.put(job.id, job);
     this.sql.exec('UPDATE work SET due = ?, tries = 0 WHERE key = ?', job.expires, job.id);
@@ -142,18 +145,18 @@ export class RepositoryJobs extends DurableObject<Env> {
       }
       case 'pr': await this.refresh(api, target, event.pr); break;
       case 'rerun': {
-        const id = this.kv.get<string>(`check:${event.check}`);
-        const job = id && this.kv.get<Job>(id);
-        if (job) await this.refresh(api, target, job.pr, event.check);
+        const pr = this.kv.get<number>(`check:${event.check}`);
+        if (pr) await this.refresh(api, target, pr, event.check);
         break;
       }
       case 'push':
         for (const pr of await api.openPulls(target.branch)) this.schedule(`${task.key}:${pr}`, { type: 'pr', pr });
         break;
       case 'revoke':
-        for (const [key, id] of this.kv.list<string>({prefix: 'pr:'})) {
+        for (const [key, current] of this.kv.list<Current>({prefix: 'pr:'})) {
           this.kv.delete(key);
-          this.forget(id);
+          if (typeof current === 'string') this.forget(current);
+          else this.kv.delete(`check:${current.check}`);
         }
         this.sql.exec(`UPDATE work SET body = NULL, due = ? WHERE body IS NOT NULL
           AND rowid <= (SELECT rowid FROM work WHERE key = ?)`, Date.now() + retention, task.key);
@@ -180,9 +183,19 @@ export class RepositoryJobs extends DurableObject<Env> {
     await this.ctx.storage.setAlarm(Date.now() + 60_000);
     try {
       const target = this.target();
-      if (!task.body || !target) this.forget(task.key);
-      else if (this.kv.get('revoking') && this.kv.get('revoking') !== task.key) this.forget(task.key);
-      else await this.process(task, JSON.parse(task.body), target);
+      if (!target || (this.kv.get('revoking') && this.kv.get('revoking') !== task.key)) {
+        this.forget(task.key);
+      } else if (!task.body) {
+        // Keep only the latest check's rerun route until the PR closes or changes.
+        const job = this.kv.get<Job>(task.key);
+        if (job?.closed && job.check && this.kv.get(`pr:${job.pr}`) === job.id) {
+          this.kv.put(`pr:${job.pr}`, {
+            check: job.check, attempt: job.attempt, revision: job.revision, closed: true,
+          } satisfies Current);
+          this.kv.delete(job.id);
+        }
+        this.forget(task.key);
+      } else await this.process(task, JSON.parse(task.body), target);
     } catch (error) {
       const delay = Math.max(2000 * 2 ** task.tries, error instanceof GitHubError ? error.retryAfter : 0);
       console.warn('Job processing failed', task.key, task.tries, error instanceof GitHubError ? error.status : 'internal');

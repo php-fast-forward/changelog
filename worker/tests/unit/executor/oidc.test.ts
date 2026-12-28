@@ -1,5 +1,5 @@
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { executor } from '../../../src/executor';
 
 const issuer = 'https://token.actions.githubusercontent.com';
@@ -34,7 +34,12 @@ beforeAll(async () => {
   });
 });
 afterAll(() => vi.unstubAllGlobals());
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+});
+afterEach(() => vi.useRealTimers());
 
 async function auth(overrides = {}, signingKey = key, expires: string | number = '2m') {
   const token = await new SignJWT({ ...claims, ...overrides }).setProtectedHeader({ alg: 'RS256', kid: 'test' })

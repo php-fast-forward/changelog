@@ -89,8 +89,9 @@ PRs after changing settings. The PR cannot supply a different template.
   by exact job ID and trusted run metadata. A matching run must prove its
   identity before the Worker grants read access.
 - The central job has 15 minutes. The Worker allows 20 minutes including
-  queue time. Completed records expire after seven days. Use the App's **Re-run**
-  action on the consumer check for a new attempt. A manual central dispatch
+  queue time. Completed jobs expire after seven days. The latest check ID,
+  attempt and revision stay associated with each open PR until it changes or
+  closes so **Re-run** still works. A manual central dispatch
   cannot claim another job.
 - The public executor revision lookup uses GitHub's unauthenticated rate
   limit. List operations stop at ten pages of 100 records. Investigate a

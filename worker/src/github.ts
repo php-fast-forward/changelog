@@ -153,13 +153,15 @@ export class GitHub {
     });
   }
 
-  async dispatch(jobId: string): Promise<number> {
+  async dispatch(jobId: string, beforeSend: () => void): Promise<number> {
     // The executor is public. Keep Contents permission off the dispatcher installation.
     const main = await api<{ object: { sha: string } }>(`/repos/${central}/git/ref/heads/main`);
     if (!sha.test(this.env.EXECUTOR_SHA) || main.object.sha !== this.env.EXECUTOR_SHA) {
       throw new Error('Executor revision requires review');
     }
-    const run = await api<{ workflow_run_id: number }>(`${dispatchPath}/dispatches`, await this.token('dispatch'),
+    const token = await this.token('dispatch');
+    beforeSend();
+    const run = await api<{ workflow_run_id: number }>(`${dispatchPath}/dispatches`, token,
       'POST', { ref: 'main', inputs: { job_id: jobId } });
     return positiveId(run.workflow_run_id);
   }
