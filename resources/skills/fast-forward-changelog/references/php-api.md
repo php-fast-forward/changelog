@@ -18,8 +18,8 @@ example shipped with the selected release.
 From a matching development checkout, run it first in a disposable target:
 
 ```sh
-php .agents/skills/fast-forward-changelog/examples/contribution.php ./vendor/autoload.php /absolute/project
-vendor/bin/changelog check --cwd=/absolute/project --no-interaction
+php resources/skills/fast-forward-changelog/examples/contribution.php ./vendor/autoload.php /absolute/project
+php bin/changelog check --cwd=/absolute/project --no-interaction
 ```
 
 Success prints `Contribution example PASS`; exactly one
