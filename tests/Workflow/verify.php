@@ -1347,7 +1347,14 @@ try {
         );
         ++$assertions;
     }
-    $parity = workflowStep($repositoryCi['jobs']['compiled'], 'Require Exact Final Head Parity');
+    $compiled = $repositoryCi['jobs']['compiled'];
+    $cancelledStep = workflowStep($compiled, 'Reject Cancelled Qualification');
+    verifyWorkflow(
+        'always()' === $compiled['if'] && 'cancelled()' === $cancelledStep['if'],
+        'The required check must reject cancellation instead of skipping the job.',
+    );
+    workflowGuard($cancelledStep['run'], $directory, [], 1);
+    $parity = workflowStep($compiled, 'Require Exact Final Head Parity');
     verifyWorkflow(
         str_contains($parity['if'], "github.event.pull_request.head.ref == 'changelog/version'")
             && str_contains($parity['if'], "github.ref == 'refs/heads/changelog/version'")
@@ -1360,22 +1367,30 @@ try {
     );
     $versionSelectors = [
         'packaging' => $repositoryCi['jobs']['packaging']['steps'][0]['env']['FF_VERSION'],
-        'compiled' => $repositoryCi['jobs']['compiled']['steps'][0]['env']['VERSION_PR'],
+        'compiled' => $compiled['steps'][0]['env']['VERSION_PR'],
     ];
     $paritySelectors = array_filter(
-        $repositoryCi['jobs']['compiled']['steps'],
-        static fn(array $step): bool => isset($step['if']),
+        $compiled['steps'],
+        static fn(array $step): bool => isset($step['if']) && $step !== $cancelledStep,
     );
     verifyWorkflow(
         3 === count($paritySelectors),
         'The final-head checkout, download and comparison must each retain a parity selector.',
     );
-    ++$assertions;
+    $parityDirectory = $directory . '/parity';
+    $filesystem->dumpFile($parityDirectory . '/dist/changelog', 'approved');
+    foreach (['approved' => 0, 'stale' => 1] as $candidate => $expected) {
+        $filesystem->dumpFile($parityDirectory . '/phar/changelog', $candidate);
+        workflowGuard($parity['run'], $parityDirectory, ['RUNNER_TEMP' => $parityDirectory], $expected);
+    }
+    $assertions += 5;
     foreach ([
         ['push', 'main', '', 0, 'fixture/consumer', false, false],
         ['push', 'main', '', 17, 'fixture/consumer', true, false],
         ['workflow_dispatch', 'main', '', 0, 'fixture/consumer', false, false],
         ['workflow_dispatch', 'main', '', 17, 'fixture/consumer', true, false],
+        ['workflow_dispatch', 'feature', '', 0, 'fixture/consumer', false, false],
+        ['workflow_dispatch', 'changelog/version', '', 0, 'fixture/consumer', false, false],
         ['workflow_dispatch', 'changelog/version', '', 17, 'fixture/consumer', true, true],
         ['pull_request', 'pull/17/merge', 'changelog/version', 0, 'fixture/consumer', true, true],
         ['pull_request', 'pull/17/merge', 'changelog/version', 0, 'fork/consumer', false, false],
@@ -1388,6 +1403,16 @@ try {
                     'head' => ['ref' => $branch, 'repo' => ['full_name' => $headRepository]]]]],
             'inputs' => ['version-pr' => $number],
         ], JSON_THROW_ON_ERROR);
+        $check = workflowScriptGuard($typedInputGuard, $directory, [
+            'FF_TYPED_CONTEXT' => $context,
+            'FF_TYPED_EXPRESSION' => trim(substr($compiled['name'], 3, -2)),
+        ], [], 0);
+        $manualSource = 'workflow_dispatch' === $event && 'changelog/version' !== $ref && 0 === $number;
+        verifyWorkflow(
+            ($manualSource ? 'Manual Source Validation' : 'Compiled CLI Matches Qualified Source') === $check['outputs']['value'],
+            'Manual source validation must not satisfy the required check on a version head.',
+        );
+        ++$assertions;
         foreach ($versionSelectors as $name => $selector) {
             $evaluated = workflowScriptGuard($feedbackConditionGuard, $directory, [
                 'FF_FEEDBACK_CONTEXT' => $context,
@@ -1415,16 +1440,17 @@ try {
         }
     }
     $qualification = workflowStep(
-        $repositoryCi['jobs']['compiled'],
+        $compiled,
         'Require Successful Source And Artifact Qualification',
     );
-    $qualified = ['MANAGED_DISPATCH' => 'false', 'CANDIDATE' => 'success', 'RUNTIME' => 'success', 'PACKAGING' => 'success',
+    $qualified = ['MANAGED_DISPATCH' => 'false', 'ARTIFACT_ID' => '123', 'CANDIDATE' => 'success', 'RUNTIME' => 'success', 'PACKAGING' => 'success',
         'COMPONENTS' => 'success', 'TESTS' => 'success', 'WINDOWS' => 'success'];
     workflowGuard($qualification['run'], $directory, [...$qualified, 'VERSION_PR' => '1', 'HEAD_BRANCH' => ''], 0);
     foreach (array_diff(array_keys($qualified), ['MANAGED_DISPATCH']) as $gate) {
-        workflowGuard($qualification['run'], $directory,
-            [...$qualified, 'VERSION_PR' => '1', 'HEAD_BRANCH' => '', $gate => 'failure'], 1);
-        ++$assertions;
+        foreach (['failure', 'cancelled', 'skipped', ''] as $result) {
+            workflowGuard($qualification['run'], $directory, [...$qualified, 'VERSION_PR' => '1', $gate => $result], 1);
+            ++$assertions;
+        }
     }
     workflowGuard($qualification['run'], $directory,
         [...$qualified, 'CANDIDATE' => 'skipped', 'RUNTIME' => 'skipped', 'VERSION_PR' => '0', 'HEAD_BRANCH' => 'feature'], 0);
