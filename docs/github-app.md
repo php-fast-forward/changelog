@@ -9,6 +9,10 @@ An App is optional. It is needed when the consumer requires downstream CI to
 start without that approval and has no other compatible Bot token integration.
 It does not enable publication or merge the version PR.
 
+For PR validation without a caller workflow, see the separate
+[Changelog App service](github-app-validation.md). It uses narrower consumer
+permissions than the automation credentials described here.
+
 ## Credentials and permissions
 
 Create or reuse an App installed for the consumer repository. Give its

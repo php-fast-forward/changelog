@@ -1,0 +1,49 @@
+name: "Repository: Changelog App"
+run-name: Changelog App ${{ inputs.job_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: Opaque validation job issued by the Changelog App
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  check:
+    if: github.repository == 'php-fast-forward/changelog' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out the trusted adapter
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Check out the published Changelog v0.8.0 runtime
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: 6818baabbd85b4ca6ea5df38d5e3b2f1d8d381ae
+          persist-credentials: false
+          sparse-checkout: dist
+          path: runtime
+
+      - uses: shivammathur/setup-php@2.40.0
+        with:
+          php-version: '8.3'
+          extensions: curl, iconv, mbstring, phar, zlib
+          tools: none
+          coverage: none
+
+      - name: Validate the assigned contribution
+        env:
+          CHANGELOG_APP_URL: ${{ vars.CHANGELOG_APP_URL }}
+          CHANGELOG_JOB_ID: ${{ inputs.job_id }}
+        run: php .github/scripts/app-check.php
