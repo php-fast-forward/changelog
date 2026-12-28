@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+namespace FastForward\Changelog\Tests\Workflow;
+
 use Symfony\Component\Process\Process;
 
 /** Proves Windows partitions cover every integration test once and their required aggregate rejects incomplete execution. */
