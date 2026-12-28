@@ -35,7 +35,9 @@ used across Fast Forward PHP packages.
 ## Setup And Local Workflow
 
 - Install dependencies with `composer install` when authorized for this checkout.
-- Run focused tests with `vendor/bin/phpunit`; validate metadata with `composer validate --strict`.
+- Run `composer test` for unit tests or `vendor/bin/phpunit --testsuite NAME` for
+  one of the [six suites](docs/foundation.md). With their prerequisites installed,
+  `vendor/bin/phpunit` runs all six. Validate metadata with `composer validate --strict`.
 - PHP `^8.3` is the minimum supported runtime; code updates MUST NOT require PHP 8.4 or newer.
 - Run `composer check` for independent quality gates. Rector/ECS check and fix
   scripts are separate; revalidate after applying fixes.
@@ -48,8 +50,9 @@ used across Fast Forward PHP packages.
   services use `autoload-dev`. Build staging restores the private runtime loader.
 - Keep unit tests under the namespace hierarchy of the source they exercise.
   Unit tests MUST replace filesystem, Git, processes, network, clock and host
-  state with injected doubles. Integration and packaging fixtures are separate
-  suites and MUST use disposable directories and synthetic credentials.
+  state with injected doubles. Keep functional tests in the `integration`,
+  `workflow`, `packaging`, `phar` and `quality` suites, outside unit coverage.
+  They MUST use disposable directories and synthetic credentials for real I/O.
 - Require 100% executable source-line coverage without excluding production
   adapters or factories. Coverage is executed-path evidence, not correctness.
 - Public and private methods MUST explain contracts in PHPDoc, including
@@ -183,7 +186,7 @@ procedures stay in their package entrypoint. The instruction map is recorded in
 
 - [Source namespaces](docs/source-layout.md): domain and transport ownership, canonical PHP imports and the major namespace/factory migration; ordinary folders share the root contract.
 - [Integration dependencies](docs/integration-dependencies.md): records verified Git/GitHub candidate versions and adoption criteria without claiming SDK installation or behavioral equivalence.
-- [Development scripts](scripts/README.md): maps the four used PHP quality helpers; production CLI and images do not invoke them.
+- The [development scripts guide](scripts/README.md) lists the PHP checks and PHAR staging helper. Consumers run the compiled CLI independently.
 - [Repository CI scope](.github/scripts/ci-impact.md): classifies complete immutable PR changes for internal tests and docs; preserves required contexts and falls back to full validation without changing contribution or publication policy.
 - [Published changelog skill](resources/skills/fast-forward-changelog/SKILL.md): uniquely named portable consumer procedure; outputs validated fragments and approved lifecycle operations without granting publication authority.
 - [Adoption guide](docs/adoption.md): introduces runtime and workflow adoption with explicit install and release boundaries.
@@ -195,4 +198,4 @@ procedures stay in their package entrypoint. The instruction map is recorded in
 - [Release channels](docs/self-changelog.md#released-major-branches-and-latest) covers promotion, effective rules and recovery limits. It grants no authority to change configuration or refs.
 - [Workflow reference](docs/workflow-reference.md): lists public inputs, defaults, secrets, outputs and permissions; publication defaults to enabled after an approved version-PR merge, while `publish: false` is an explicit validation choice.
 - [Consumer workflow example](resources/workflows/README.md): explains the single caller, reviewed product pin and optional lifecycle settings; copying a workflow does not grant merge or publication authority.
-- [PHAR fixture](tests/Phar/verify.php): verifies the ready executable in disposable projects; see [distribution](docs/phar.md) for build and runtime guarantees.
+- The [PHAR suite](tests/Phar/) checks the compiled CLI in disposable projects. See [distribution](docs/phar.md) for candidate selection and runtime guarantees.

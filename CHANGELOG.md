@@ -9,9 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Updates the six standalone GitHub workflow examples to use a published PHAR release and explains how to check for Renovate support. ([#154](https://github.com/php-fast-forward/changelog/pull/154), [#147](https://github.com/php-fast-forward/changelog/issues/147))
 - Clarifies how to install the CLI, check a first contribution before and after committing it, and try the GitHub workflow with publication disabled. ([#156](https://github.com/php-fast-forward/changelog/pull/156), [#143](https://github.com/php-fast-forward/changelog/issues/143))
 - The reusable lifecycle now defines shared automation secrets and PR status permissions in one place, preserving each job's access. ([#152](https://github.com/php-fast-forward/changelog/pull/152), [#140](https://github.com/php-fast-forward/changelog/issues/140))
 - Clarifies how Composer and the six public GitHub Actions run the compiled CLI and what the packaging checks verify. ([#155](https://github.com/php-fast-forward/changelog/pull/155), [#145](https://github.com/php-fast-forward/changelog/issues/145))
+- Runs workflow, packaging, PHAR and quality checks as dedicated PHPUnit suites. Contributors can run all suites with `vendor/bin/phpunit` or select one through Composer. ([#167](https://github.com/php-fast-forward/changelog/pull/167), [#164](https://github.com/php-fast-forward/changelog/issues/164))
+- Reuses the verified release URL when previewing or repeating publication, keeping the same reported actions and tag checks. ([#166](https://github.com/php-fast-forward/changelog/pull/166), [#165](https://github.com/php-fast-forward/changelog/issues/165))
 - Clarifies how maintainers and agents verify the final version commit, release channel settings and branch and tag protections. ([#158](https://github.com/php-fast-forward/changelog/pull/158), [#146](https://github.com/php-fast-forward/changelog/issues/146))
 - Restores links to CLI setup, release channels, generated release files and the example workflow in the rendered guides. ([#157](https://github.com/php-fast-forward/changelog/pull/157), [#150](https://github.com/php-fast-forward/changelog/issues/150))
 - Uses PHP's native string increment to calculate the next version, preserving support for components larger than the platform integer limit. ([#151](https://github.com/php-fast-forward/changelog/pull/151), [#142](https://github.com/php-fast-forward/changelog/issues/142))

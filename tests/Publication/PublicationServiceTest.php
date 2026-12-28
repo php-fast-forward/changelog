@@ -357,6 +357,7 @@ final class PublicationServiceTest extends TestCase
         ], $writes);
         $again = $service->publish(new ReleaseOptions('/consumer', repository: 'owner/repo'), str_repeat('b', 40));
         self::assertSame('unchanged', $again->state);
+        self::assertSame($result->url, $again->url);
         self::assertSame([], $again->actions);
         self::assertSame($writes, $this->writes($state));
     }
