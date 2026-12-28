@@ -32,15 +32,15 @@ $phpdocScript = __DIR__ . '/phpdoc.php';
 
 /** @return array{0: int, 1: string} Exit status and combined diagnostic output. */
 $run = static function (array $arguments): array {
-    $process = proc_open([PHP_BINARY, ...$arguments], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, []);
+    // A full stderr pipe would block the child while the parent waits for stdout to close.
+    $process = proc_open([PHP_BINARY, ...$arguments], [1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, null, []);
 
     if (false === $process) {
         throw new RuntimeException('Unable to start a quality verifier.');
     }
 
-    $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+    $output = stream_get_contents($pipes[1]);
     fclose($pipes[1]);
-    fclose($pipes[2]);
 
     return [proc_close($process), $output];
 };
@@ -48,6 +48,12 @@ $run = static function (array $arguments): array {
 $checks = 0;
 
 try {
+    [$exit, $output] = $run(['-n', '-r', 'fwrite(STDERR, "first"); fwrite(STDOUT, "second"); exit(23);']);
+    if (23 !== $exit || 'firstsecond' !== $output) {
+        throw new RuntimeException('The verifier must preserve the exit code and diagnostic write order.');
+    }
+    ++$checks;
+
     $plainSource = "<?php\nclass Fixture {\n    /** Returns the fixture value without observable side effects. */\n    public function value(): int\n    {\n        return 1;\n    }\n}\n";
     file_put_contents($source, $plainSource);
     $valid = '<coverage lines-valid="1" lines-covered="1"><packages><package><classes><class name="Fixture" line-rate="1"><lines><line number="6" hits="1"/></lines></class></classes></package></packages></coverage>';
