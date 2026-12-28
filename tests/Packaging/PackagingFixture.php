@@ -21,6 +21,7 @@ final class PackagingFixture
 {
     public readonly string $root;
     public readonly string $source;
+    public readonly ?string $candidate;
     public readonly string $installation;
     public readonly string $consumer;
     public readonly string $binary;
@@ -38,6 +39,8 @@ final class PackagingFixture
             throw new InvalidArgumentException('Supply the package checkout path.');
         }
 
+        $candidate = getenv('CHANGELOG_PHAR_CANDIDATE');
+        $this->candidate = false === $candidate ? null : $candidate;
         $this->source = $source;
         $this->root = sys_get_temp_dir() . '/changelog-packaging-' . bin2hex(random_bytes(8));
         $this->consumer = $this->root . '/consumer';
@@ -221,10 +224,11 @@ final class PackagingFixture
         }
         Assert::assertDirectoryDoesNotExist($source . '/vendor');
 
-        $candidate = getenv('CHANGELOG_PHAR_CANDIDATE');
-        if (false !== $candidate && '' !== $candidate) {
-            Assert::assertTrue(is_file($candidate) && !is_link($candidate), 'PHAR candidate must be a regular file.');
-            copy($candidate, $source . '/dist/changelog');
+        if (null !== $this->candidate) {
+            if (!is_file($this->candidate) || is_link($this->candidate)) {
+                throw new InvalidArgumentException('PHAR candidate must be a regular file.');
+            }
+            Assert::assertTrue(copy($this->candidate, $source . '/dist/changelog'));
             chmod($source . '/dist/changelog', 0755);
         }
 
