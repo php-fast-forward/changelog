@@ -207,9 +207,19 @@ Symfony's `-h`, `-q`, `-v`, `-V` and `-n` global options; `--version` identifies
 the installed Changelog package.
 A commit message does not enable `--commit`.
 
-Successful commands exit `0`, invalid arguments exit `2`, and validation or
-operational failures exit `1`. Mutation `--check` also exits `1` when files
-would change; inspect the diagnostic to distinguish drift from failure.
+Successful commands exit `0`. For a nonzero exit, read the diagnostic or plan
+before deciding what to fix. Exit code `1` can indicate a syntax error, a
+failed check, an operational failure or pending changes.
+
+| Example arguments | Exit code | When you get this result |
+| --- | --- | --- |
+| `check` | `0` | All pending fragments pass validation. |
+| `check extra-arg` or `check --invalid-option` | `1` | Symfony rejects the command line before validation starts. |
+| `check --since=HEAD` | `1` | Comparing the current commit with itself finds no new fragment. |
+| `version --check --source=tags` | `1` | The plan would change files. The command leaves them untouched. |
+| `check --locale=xx` | `2` | The command requires `en` or `pt-BR`. |
+| `version --dry-run --check --source=tags` | `2` | The two modes are mutually exclusive. |
+
 `status --json` prints the consolidation plan on stdout, including its exact
 `affected_files` and `commit_message`. A plan ID does not authorize a write.
 
