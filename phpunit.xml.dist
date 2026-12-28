@@ -22,10 +22,24 @@
             <directory suffix="Test.php">tests</directory>
             <exclude>tests/Integration</exclude>
             <exclude>tests/Packaging</exclude>
+            <exclude>tests/Phar</exclude>
+            <exclude>tests/Quality</exclude>
             <exclude>tests/Workflow</exclude>
         </testsuite>
         <testsuite name="integration">
             <directory suffix="Test.php">tests/Integration</directory>
+        </testsuite>
+        <testsuite name="workflow">
+            <directory suffix="Test.php">tests/Workflow</directory>
+        </testsuite>
+        <testsuite name="packaging">
+            <directory suffix="Test.php">tests/Packaging</directory>
+        </testsuite>
+        <testsuite name="phar">
+            <directory suffix="Test.php">tests/Phar</directory>
+        </testsuite>
+        <testsuite name="quality">
+            <directory suffix="Test.php">tests/Quality</directory>
         </testsuite>
     </testsuites>
 </phpunit>

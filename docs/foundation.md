@@ -12,8 +12,8 @@ not a generator or synchronization service, and require no DevTools dependency.
 | Reusable base | What to adapt |
 | --- | --- |
 | `composer.json` structure, PSR-4 autoload, dev tools and scripts | Name, description, runtime PHP constraint, source/test namespaces, paths and package dependencies |
-| `phpunit.xml.dist` unit isolation and strict coverage metadata | Test namespace, suite paths and bootstrap; add explicit integration configurations only when needed |
-| `rector.php`, `ecs.php`, `scripts/` and `tests/verify-coverage.php` | Minimum PHP target, package-owned paths, style decisions and any deliberate legacy fixture directory |
+| `phpunit.xml.dist` unit isolation and strict coverage metadata | Test namespace, suite paths, bootstrap and exclusions that keep functional tests out of the unit suite |
+| `rector.php`, `ecs.php` and `scripts/` | Minimum PHP target, package-owned paths, style decisions and coverage checks |
 | `.github/workflows/repository-ci.yml` | PHP versions, supported operating systems, pinned Actions and branch triggers |
 | `CONTRIBUTING.md` and scoped `AGENTS.md` | Actual development workflow, responsibilities and instruction hierarchy |
 | `README.md`, `docs/`, PR template and badges | Real installation, public API, commands, URLs, default branch and workflow names |
@@ -55,26 +55,33 @@ the native Windows line ending from changing formatter results.
 
 ## Validation and coverage
 
-| Command | Use |
-| --- | --- |
-| `composer check` | Manifest/platform checks, source quality and unit coverage. |
-| `composer test:integration` | Real Git operations with disposable repositories and synthetic HTTP. |
-| `composer test:workflows` | Workflow contracts and isolated event fixtures. |
-| `composer test:packaging` | Archive, installed CLI and packaged skill/PHP example. |
-| `composer --no-plugins docs:build` | Guides/API build after preparing documentation dependencies. |
+PHPUnit 12 discovers six suites in `phpunit.xml.dist`. Run `vendor/bin/phpunit`
+for all six or select one with `vendor/bin/phpunit --testsuite workflow`, for
+example. A full run needs the tools for every suite, including Bash and Node.js
+for workflow tests and Composer, Git, tar and RTK for local packaging tests.
 
-The full local gate is `composer check`. Quality installation disables Composer
-plugins and scripts with `--no-plugins --no-scripts`. The separate
-[documentation build](documentation.md) permits only the development
-phpDocumentor shim plugin and has no DevTools dependency. Production coverage includes
+| Suite | Command | What it checks |
+| --- | --- | --- |
+| `unit` | `composer test` or `composer test:unit` | Source behavior with injected doubles. |
+| `integration` | `composer test:integration` | Real Git operations with disposable repositories and synthetic HTTP. |
+| `workflow` | `composer test:workflows` | Workflow contracts and isolated event fixtures. |
+| `packaging` | `composer test:packaging` | Archive contents, local and global Composer installations and the packaged skill. |
+| `phar` | `composer test:phar` | The [compiled CLI](phar.md) in disposable projects. |
+| `quality` | `composer quality:verify` | Passing and failing examples for the development checks. |
+
+`composer check` runs manifest and platform checks, code quality checks, the
+`quality` suite and unit coverage. Run other functional suites separately.
+Install dependencies for these checks with `--no-plugins --no-scripts`.
+The [documentation build](documentation.md) permits only the development
+phpDocumentor shim plugin. After preparing it, run `composer --no-plugins docs:build`.
+
+Production coverage includes
 all `src/`; PHPUnit generates native Cobertura, Clover, HTML and per-class text
-reports. The small verifier enforces 100% native line totals and every executable
+reports. `scripts/verify-coverage.php` enforces 100% native line totals and every executable
 class, without rounding uncovered lines into success. `composer coverage:check`
 regenerates the unit report through `test:coverage`, so the public gate cannot
 reuse a stale report. `composer check` runs that suite once. The verifier rejects
 malformed Cobertura and invalid counts, including a zero denominator.
-`composer quality:verify` separately tests the gates' success and rejection
-paths in temporary fixtures, then removes only the fixtures it created.
 
 This CLI package intentionally omits a version field and tracks `composer.lock`
 for development and reproducible PHAR builds. Composer consumers receive the
