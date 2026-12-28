@@ -78,22 +78,46 @@ describe('installation access and PR evidence', () => {
   });
 
   it('binds the head, base, author and label set independently of response order', async () => {
-    grant(read); send(pull);
+    grant(read); send(pull); send([]);
     const snapshot = await client.snapshot(10);
     expect(snapshot).toMatchObject({ head, base, branch: 'main' });
-    grant(read); send({ ...pull, labels: [...pull.labels].reverse() });
+    grant(read); send({ ...pull, labels: [...pull.labels].reverse() }); send([]);
     expect(await client.snapshot(10)).toEqual(snapshot);
-    grant(read); send({ ...pull, labels: [] });
+    grant(read); send({ ...pull, labels: [] }); send([]);
     expect(await client.snapshot(10)).not.toEqual(snapshot);
     grant(read); send({ ...pull, state: 'closed' });
     expect(await client.snapshot(10)).toBeNull();
   });
 
-  it('keeps an ordinary PR claim valid when only a comment changes', async () => {
-    grant(read); send(pull);
+  it('ignores comments and unrelated label events in the revision', async () => {
+    grant(read); send(pull); send([]);
     const original = await client.snapshot(10);
     grant(read); send({ ...pull, updated_at: '2026-01-01T00:00:05Z' });
+    send([{ id: 1, event: 'labeled', label: { name: 'other' } }, { id: 2, event: 'unlabeled', label: { name: 'other' } }]);
     expect(await client.snapshot(10)).toEqual(original);
+  });
+
+  it('detects a temporary grant withdrawn before refresh, even on a later page', async () => {
+    grant(read); send(pull); send([]);
+    const original = await client.snapshot(10);
+    const label = { name: 'changelog-not-required' };
+    grant(read); send(pull); send(Array(100).fill({ event: 'mentioned' }));
+    send([{ id: 101, event: 'labeled', label }, { id: 102, event: 'unlabeled', label }]);
+    expect(await client.snapshot(10)).not.toEqual(original);
+    expect(request(6)).toMatchObject({
+      url: `https://api.github.com/repos/${repo.full_name}/issues/10/events?per_page=100&page=2`,
+      headers: { Authorization: 'Bearer scoped' }, method: 'GET',
+    });
+  });
+
+  it.each([
+    { history: '' },
+    { history: [{ event: 'labeled', id: 1 }] },
+    { history: [{ event: 'unlabeled', label: { name: 'changelog-maintenance' } }] },
+    { history: [{ id: 1 }] },
+  ])('rejects incomplete label history %j', async ({ history }) => {
+    grant(read); send(pull); send(history);
+    await expect(client.snapshot(10)).rejects.toThrow('Invalid');
   });
 
   it.each([
@@ -103,9 +127,13 @@ describe('installation access and PR evidence', () => {
     const custom = new GitHub(env, configuredTarget({ [key]: 'approved' }));
     for (const [api, name] of [[client, label], [custom, 'approved']] as const) {
       const granted = { ...pull, labels: [{ name }] };
-      grant(read); send(granted);
+      const assigned = { id: 1, event: 'labeled', label: { name } };
+      grant(read); send(granted); send([assigned]);
       const original = await api.snapshot(10);
-      grant(read); send({ ...granted, updated_at: '2026-01-01T00:00:05Z' });
+      grant(read); send({ ...granted, updated_at: '2026-01-01T00:00:05Z' }); send([assigned]);
+      expect(await api.snapshot(10)).toEqual(original);
+      grant(read); send(granted);
+      send([assigned, { ...assigned, id: 2, event: 'unlabeled' }, { ...assigned, id: 3 }]);
       expect(await api.snapshot(10)).not.toEqual(original);
     }
   });
@@ -165,38 +193,43 @@ describe('check ownership', () => {
 
 describe('central workflow', () => {
   it('dispatches only the opaque ID with a separate installation', async () => {
-    send({ object: { sha: base } }); grant(actions, central); send({ workflow_run_id: 32 });
+    grant(actions, central); send({ object: { sha: base } }); send({ workflow_run_id: 32 });
     const beforeSend = vi.fn();
     expect(await client.dispatch('job', beforeSend)).toBe(32);
     expect(beforeSend).toHaveBeenCalledOnce();
-    expect(request(1)).toMatchObject({
+    expect(request(0)).toMatchObject({
       url: 'https://api.github.com/app/installations/3/access_tokens', headers: { Authorization: 'Bearer app-2' },
-      body: { repository_ids: [5], permissions: actions },
+    });
+    expect(request(0).body).toEqual({ repository_ids: [5], permissions: actions });
+    expect(request(1)).toMatchObject({
+      method: 'GET', url: 'https://api.github.com/repos/php-fast-forward/changelog/git/ref/heads/main',
+      headers: { Authorization: 'Bearer scoped' },
     });
     expect(request(2).body).toEqual({ ref: 'main', inputs: { job_id: 'job' } });
-    expect(request(2).headers).toMatchObject({ 'X-GitHub-Api-Version': '2026-03-10' });
+    expect(request(2).headers).toMatchObject({ Authorization: 'Bearer scoped', 'X-GitHub-Api-Version': '2026-03-10' });
   });
 
   it('does not dispatch an unreviewed central revision', async () => {
-    send({ object: { sha: head } });
+    grant(actions, central); send({ object: { sha: head } });
     const beforeSend = vi.fn();
     await expect(client.dispatch('job', beforeSend)).rejects.toThrow('requires review');
     expect(beforeSend).not.toHaveBeenCalled();
-    expect(http).toHaveBeenCalledTimes(1);
+    expect(http).toHaveBeenCalledTimes(2);
+    expect(request(1).method).toBe('GET');
   });
 
   it('leaves dispatch retryable when the revision or installation lookup fails', async () => {
     const beforeSend = vi.fn();
+    grant(actions, central);
     http.mockRejectedValueOnce(new Error('Revision unavailable'));
     await expect(client.dispatch('job', beforeSend)).rejects.toThrow('Revision unavailable');
-    send({ object: { sha: base } });
     http.mockResolvedValueOnce(new Response(null, { status: 503 }));
     await expect(client.dispatch('job', beforeSend)).rejects.toMatchObject({ status: 503 });
     expect(beforeSend).not.toHaveBeenCalled();
   });
 
   it('marks the dispatch immediately before a POST that loses its response', async () => {
-    send({ object: { sha: base } }); grant(actions, central);
+    grant(actions, central); send({ object: { sha: base } });
     const beforeSend = vi.fn(() => http.mock.calls.length);
     http.mockRejectedValueOnce(new Error('Response lost'));
     await expect(client.dispatch('job', beforeSend)).rejects.toThrow('Response lost');
@@ -206,7 +239,7 @@ describe('central workflow', () => {
   });
 
   it('does not send the request if recording the dispatch fails', async () => {
-    send({ object: { sha: base } }); grant(actions, central);
+    grant(actions, central); send({ object: { sha: base } });
     await expect(client.dispatch('job', () => { throw new Error('Storage unavailable'); }))
       .rejects.toThrow('Storage unavailable');
     expect(http).toHaveBeenCalledTimes(2);

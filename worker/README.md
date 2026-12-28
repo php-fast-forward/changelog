@@ -94,7 +94,21 @@ PRs after changing settings. The PR cannot supply a different template.
   closes. Both `check_run.rerequested` and `check_suite.rerequested` can
   [start a new attempt](../docs/github-app-validation.md#run-the-check-again).
   A manual central dispatch cannot claim another job.
-- The public executor revision lookup uses GitHub's unauthenticated rate
-  limit. List operations stop at ten pages of 100 records. Investigate a
-  rate limit or incomplete comparison before retrying. Never infer success
-  from the last run on a branch.
+- To verify `main` in the public executor repository, the Worker authenticates
+  `GET /repos/php-fast-forward/changelog/git/ref/heads/main` with the dispatch
+  App's existing installation token. Its Actions write permission stays the
+  same. GitHub API rate limits still apply. List operations stop at ten pages
+  of 100 records. Investigate a rate limit or incomplete comparison before
+  retrying. Never infer success from the last run on a branch.
+
+## Upgrades and rollbacks
+
+The Worker compares `labeled` and `unlabeled` issue event IDs for waiver and
+maintenance labels. Adding and removing a label during a check invalidates
+that attempt even if the final label list is unchanged.
+
+Changing how a revision is identified can invalidate checks in progress.
+Drain pending work before switching versions, including accepted suite reruns
+that older Workers cannot process. If interrupted, verify the current PR head
+and request a fresh check using a rerun supported by the active version.
+The Worker deduplicates redeliveries with the same delivery ID.

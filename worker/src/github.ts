@@ -8,6 +8,7 @@ const checkName = 'Changelog App';
 const sha = /^[0-9a-f]{40}$/;
 
 type Repository = { id: number; full_name: string; private: boolean };
+type IssueEvent = { id: number; event: string; label?: { name: string } };
 type Check = { id: number; app: { id: number }; head_sha: string; external_id: string; name: string };
 type Run = {
   id: number; path: string; event: string; display_title: string; head_branch: string;
@@ -50,11 +51,12 @@ async function api<T>(path: string, token?: string, method = 'GET', body?: objec
   return response.json<T>();
 }
 
-// A partial result cannot establish that a check or workflow run is unique.
+// Partial results cannot establish grant history or uniqueness of checks and runs.
 async function pages<T>(read: (page: number) => Promise<T[]>): Promise<T[]> {
   const result: T[] = [];
   for (let page = 1; page <= 10; page++) {
     const records = await read(page);
+    if (!Array.isArray(records)) throw new Error('Invalid GitHub page');
     result.push(...records);
     if (records.length < 100) return result;
   }
@@ -103,11 +105,13 @@ export class GitHub {
   }
 
   async snapshot(pr: number) {
+    const pullPath = `/repos/${this.target.repository}/pulls/${positiveId(pr)}`;
+    const token = await this.readToken();
     const pull = await api<{
-      number: number; state: string; user: { id: number }; updated_at: string;
+      number: number; state: string; user: { id: number };
       head: { sha: string; ref: string }; base: { sha: string; ref: string; repo: Repository };
       labels: { name: string }[];
-    }>(`/repos/${this.target.repository}/pulls/${positiveId(pr)}`, await this.readToken());
+    }>(pullPath, token);
     const { base, head } = pull;
     if (pull.number !== pr || base.repo.id !== this.target.repositoryId || base.repo.private !== false) {
       throw new Error('Unexpected pull request');
@@ -118,9 +122,20 @@ export class GitHub {
     }
     const labels = pull.labels.map(label => label.name).sort();
     const { settings } = this.target;
-    // Only active grants need to detect removal and reapplication between snapshots.
-    const grant = labels.some(label => label === settings['waiver-label'] || label === settings['maintenance-label']);
-    const policy = JSON.stringify([pull.user.id, head.ref, labels, grant ? pull.updated_at : null]);
+    // The final label set cannot reveal a grant applied and withdrawn during validation.
+    const path = `/repos/${this.target.repository}/issues/${pr}/events?per_page=100`;
+    const events = await pages(page => api<IssueEvent[]>(`${path}&page=${page}`, token));
+    const grants: number[] = [];
+    for (const item of events) {
+      if (typeof item?.event !== 'string' || !item.event) throw new Error('Invalid issue event');
+      if (item.event !== 'labeled' && item.event !== 'unlabeled') continue;
+      const name = item.label?.name;
+      if (typeof name !== 'string' || !name) throw new Error('Invalid label event');
+      if (name === settings['waiver-label'] || name === settings['maintenance-label']) {
+        grants.push(positiveId(item.id));
+      }
+    }
+    const policy = JSON.stringify([pull.user.id, head.ref, labels, grants.sort((a, b) => a - b)]);
     return { head: head.sha, base: base.sha, branch: base.ref, policy };
   }
 
@@ -156,12 +171,11 @@ export class GitHub {
   }
 
   async dispatch(jobId: string, beforeSend: () => void): Promise<number> {
-    // The executor is public. Keep Contents permission off the dispatcher installation.
-    const main = await api<{ object: { sha: string } }>(`/repos/${central}/git/ref/heads/main`);
+    const token = await this.token('dispatch');
+    const main = await api<{ object: { sha: string } }>(`/repos/${central}/git/ref/heads/main`, token);
     if (!sha.test(this.env.EXECUTOR_SHA) || main.object.sha !== this.env.EXECUTOR_SHA) {
       throw new Error('Executor revision requires review');
     }
-    const token = await this.token('dispatch');
     beforeSend();
     const run = await api<{ workflow_run_id: number }>(`${dispatchPath}/dispatches`, token,
       'POST', { ref: 'main', inputs: { job_id: jobId } });

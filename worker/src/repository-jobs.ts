@@ -24,7 +24,7 @@ type Job = {
   closed?: boolean;
 };
 type Current = string | (Required<Pick<Job, 'check' | 'attempt' | 'revision'>> & { closed: true; head?: string });
-type Work = JobEvent | { type: 'job'; id: string };
+type Work = JobEvent | { type: 'job'; id: string } | { type: 'rerun'; check: number; head: string };
 type Task = { key: string; body: string; tries: number; due: number };
 
 /** One SQLite-backed object per installation and repository. Only the alarm dispatches jobs. */
@@ -80,14 +80,15 @@ export class RepositoryJobs extends DurableObject<Env> {
     this.sql.exec('UPDATE work SET body = NULL, due = ? WHERE key = ?', Date.now() + retention, job.id);
   }
 
-  private async refresh(api: GitHub, target: Target, pr: number, retryCheck?: number) {
+  private async refresh(api: GitHub, target: Target, pr: number, retry?: { check: number; head?: string }) {
     const previous = this.kv.get<Current>(`pr:${pr}`);
     const prior = typeof previous === 'string' ? this.kv.get<Job>(previous) : previous;
-    if (retryCheck && prior?.check !== retryCheck) return;
+    if (retry && prior?.check !== retry.check) return;
     const snapshot = await api.snapshot(pr);
+    if (retry?.head && snapshot?.head !== retry.head) return;
     const eligible = snapshot && snapshot.branch === target.branch;
     const revision = eligible ? await this.revision(target, snapshot) : '';
-    if (prior && !retryCheck && prior.revision === revision && (!prior.closed || prior.check)) return;
+    if (prior && !retry && prior.revision === revision && (!prior.closed || prior.check)) return;
     if (prior && !prior.closed) await this.close(api, prior, 'cancelled', 'The pull request changed.');
     if (prior?.check) this.kv.delete(`check:${prior.check}`);
     if (!eligible) {
@@ -148,17 +149,19 @@ export class RepositoryJobs extends DurableObject<Env> {
       }
       case 'pr': await this.refresh(api, target, event.pr); break;
       case 'suite':
-        for (const [, current] of this.kv.list<Current>({prefix: 'pr:'})) {
+        for (const [key, current] of this.kv.list<Current>({prefix: 'pr:'})) {
           const prior = typeof current === 'string' ? this.kv.get<Job>(current) : current;
-          // Older compact records lack a head and cannot prove membership in this suite.
-          if (prior?.check && prior.head === event.head) {
-            this.schedule(`${task.key}:${prior.check}`, { type: 'rerun', check: prior.check });
+          if (!prior?.check) continue;
+          // Only records compacted before we retained the head need a live lookup.
+          const head = prior.head ?? (await api.snapshot(Number(key.slice(3))))?.head;
+          if (head === event.head) {
+            this.schedule(`${task.key}:${prior.check}`, { type: 'rerun', check: prior.check, head });
           }
         }
         break;
       case 'rerun': {
         const pr = this.kv.get<number>(`check:${event.check}`);
-        if (pr) await this.refresh(api, target, pr, event.check);
+        if (pr) await this.refresh(api, target, pr, event);
         break;
       }
       case 'push':
