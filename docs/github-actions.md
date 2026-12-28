@@ -10,11 +10,19 @@ The **[workflow and Action reference](workflow-reference.md)** lists every
 input, type, default, required value, secret, output and permission. This page
 focuses on complete event callers and the behavior of each operation.
 
-Choose only the operations your custom workflow needs. Do not add these callers
-alongside the lifecycle for the same events: that would run the operation twice.
-The examples below use release `v0.1.0` and use a Linux runner with Bash and Git; Actions provision PHP.
-They run the packaged CLI separately from consumer files and dependencies.
-See [compiled runtime paths and identity](phar.md) for the Action implementation contract.
+Choose only the operations your custom workflow needs. Running these callers
+alongside the lifecycle for the same events would run each operation twice.
+
+The six examples use [v0.8.0](https://github.com/php-fast-forward/changelog/releases/tag/v0.8.0).
+Each reusable workflow runs on Linux with Bash and Git. Its composite Action
+sets up PHP and runs the packaged `dist/changelog` executable (PHAR) separately
+from your project. See [compiled runtime paths and identity](phar.md).
+
+Keep an existing project's reviewed pin. To use another release, verify its tag
+and commit, then compare each example with the inputs under `on.workflow_call`
+and the job permissions in that release's `.github/workflows/changelog-*.yml`.
+Check the corresponding `.github/actions/<operation>/action.yml` and bundled
+CLI at the same commit before relying on a new option.
 
 ## Shared configuration
 
@@ -50,8 +58,8 @@ checked-out trusted base locally.
 A PHP template is executable configuration. Version, publication and history
 load it only from their checked-out trusted base or approved merge target, using
 an explicit path. Check never executes it. None of these workflows install or
-execute consumer Composer dependencies, scripts or PR-head PHP. They install
-only the separately pinned Changelog runtime without Composer plugins/scripts.
+execute consumer Composer dependencies, scripts or PR-head PHP. Each job that
+runs Changelog checks out the runtime at the called workflow's commit.
 
 ## Contribution check
 
@@ -69,7 +77,7 @@ jobs:
       contents: read
       pull-requests: read
       issues: read
-    uses: php-fast-forward/changelog/.github/workflows/changelog-check.yml@v0.1.0
+    uses: php-fast-forward/changelog/.github/workflows/changelog-check.yml@v0.8.0
     with:
       pull-request: ${{ github.event.pull_request.number }}
       head-sha: ${{ github.event.pull_request.head.sha }}
@@ -105,7 +113,7 @@ jobs:
       pull-requests: write
       issues: read
       statuses: write
-    uses: php-fast-forward/changelog/.github/workflows/changelog-pr-status.yml@v0.1.0
+    uses: php-fast-forward/changelog/.github/workflows/changelog-pr-status.yml@v0.8.0
     with:
       pull-request: ${{ github.event.pull_request.number }}
       head-sha: ${{ github.event.pull_request.head.sha }}
@@ -128,12 +136,16 @@ feedback for the same events.
 
 ## Renovate fragments
 
-The lifecycle accepts same-repository PRs from the official `renovate[bot]`
-account for any ecosystem, manager or update type selected by Renovate. It uses
-the existing dependency-fragment service and feedback job; consumers using
-`changelog.yml` need no additional workflow. Adopt a published version containing
-this capability and its rebuilt, qualified PHAR before expecting it in a consumer.
-A source-only revision with the older executable does not provide Renovate support.
+**Renovate requires a newer runtime than the one bundled in `v0.8.0`.**
+That release's workflow recognizes `renovate[bot]`, but its PHAR lacks the
+`--bot` option the Action passes for Renovate. The Dependabot example below
+uses the default bot and works without this option. Before enabling Renovate,
+verify that `php dist/changelog help github` lists `--bot` in a trusted checkout
+of the selected release and that its lifecycle recognizes `renovate[bot]`.
+
+With both in place, the lifecycle accepts same-repository PRs from the official
+`renovate[bot]` account for any ecosystem, manager or update type selected by
+Renovate. Projects using `changelog.yml` need no additional workflow.
 
 Changelog verifies the live official Bot identity, repository and exact PR head,
 then creates one `renovate-<PR>.md` fragment from the sanitized PR title. It never
@@ -171,7 +183,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: read
-    uses: php-fast-forward/changelog/.github/workflows/changelog-dependabot.yml@v0.1.0
+    uses: php-fast-forward/changelog/.github/workflows/changelog-dependabot.yml@v0.8.0
     with:
       pull-request: ${{ github.event.pull_request.number }}
       head-sha: ${{ github.event.pull_request.head.sha }}
@@ -239,7 +251,7 @@ jobs:
       contents: write
       pull-requests: write
       issues: read
-    uses: php-fast-forward/changelog/.github/workflows/changelog-version.yml@v0.1.0
+    uses: php-fast-forward/changelog/.github/workflows/changelog-version.yml@v0.8.0
     with:
       base-branch: main
       managed-branch: changelog/version
@@ -302,7 +314,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: read
-    uses: php-fast-forward/changelog/.github/workflows/changelog-publish.yml@v0.1.0
+    uses: php-fast-forward/changelog/.github/workflows/changelog-publish.yml@v0.8.0
     with:
       base-branch: main
       pull-request: ${{ github.event.pull_request.number }}
@@ -339,7 +351,7 @@ jobs:
   changelog:
     permissions:
       contents: read
-    uses: php-fast-forward/changelog/.github/workflows/changelog-history.yml@v0.1.0
+    uses: php-fast-forward/changelog/.github/workflows/changelog-history.yml@v0.8.0
     with:
       base-branch: main
       operation: ${{ inputs.operation }}
