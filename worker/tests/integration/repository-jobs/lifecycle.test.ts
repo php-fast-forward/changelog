@@ -72,6 +72,44 @@ it('refuses an unrelated object and invalidates pending claims on removal', asyn
   expect(GitHub.prototype.readToken).not.toHaveBeenCalled();
 });
 
+it('preserves a new delivery queued immediately after a revocation', async () => {
+  const id = await start();
+  await repo().enqueue('removed', identity, { type: 'revoke' });
+  expect((await repo().claim(id, 123)).status).toBe(403);
+  await repo().enqueue('restored', identity, pr);
+  for (let i = 0; i < 3; i++) await runDurableObjectAlarm(repo());
+  expect(GitHub.prototype.dispatch).toHaveBeenCalledTimes(2);
+  expect((await repo().claim(id, 123)).status).toBe(403);
+});
+
+it('lets the same runner retry an interrupted transition to in_progress', async () => {
+  const id = await start();
+  vi.mocked(GitHub.prototype.updateCheck).mockRejectedValueOnce(new Error('interrupted'));
+  expect((await repo().claim(id, 123)).status).toBe(409);
+  expect((await repo().claim(id, 123)).status).toBe(200);
+  expect(GitHub.prototype.dispatch).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a rerun separate from the original failure on the same commit', async () => {
+  const id = await start();
+  await repo().claim(id, 123);
+  await repo().result(id, 123, { ...result, outcome: 'invalid' });
+  await runDurableObjectAlarm(repo());
+  expect(GitHub.prototype.updateCheck).toHaveBeenLastCalledWith(91, 'failure', expect.any(String));
+  vi.mocked(GitHub.prototype.createCheck).mockResolvedValue(92);
+  vi.mocked(GitHub.prototype.dispatch).mockResolvedValue(124);
+  await repo().enqueue('another', identity, { type: 'rerun', check: 91 });
+  await runDurableObjectAlarm(repo());
+  await runDurableObjectAlarm(repo());
+  const second = vi.mocked(GitHub.prototype.dispatch).mock.calls[1][0];
+  expect(second).not.toEqual(id);
+  expect(await (await repo().claim(second, 124)).json()).toMatchObject({ attempt: 2 });
+  expect((await repo().result(id, 123, result)).status).toBe(409);
+  vi.advanceTimersByTime(21 * 60_000);
+  await runDurableObjectAlarm(repo());
+  expect(GitHub.prototype.updateCheck).toHaveBeenLastCalledWith(92, 'timed_out', expect.any(String));
+});
+
 it('reconciles a lost response without another dispatch', async () => {
   const dispatch = vi.mocked(GitHub.prototype.dispatch).mockRejectedValueOnce(new Error('timeout'));
   vi.spyOn(GitHub.prototype, 'reconcile').mockResolvedValue(123);

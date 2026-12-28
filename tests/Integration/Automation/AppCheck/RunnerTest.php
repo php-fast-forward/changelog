@@ -67,6 +67,8 @@ final class RunnerTest extends TestCase
                 PHP);
             $command = argumentsFor($claim, $root . '/validator.php');
             self::assertNotContains($claim['token'], $command);
+            // The synthetic validator needs no host extensions or startup configuration.
+            array_splice($command, 1, 0, ['-n']);
             $run = process($command, $target, ['FF_CHANGELOG_TOKEN' => $claim['token']]);
             self::assertSame(['outcome' => 'valid', 'fragments' => 2], verdict(...$run));
 
