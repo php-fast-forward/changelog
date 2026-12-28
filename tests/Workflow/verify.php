@@ -354,7 +354,9 @@ foreach ([
 }
 verifyWorkflow(
     7 === count(glob($root . '/.github/workflows/changelog*.yml'))
-        && ['workflow_dispatch'] === array_keys(Yaml::parseFile($root . '/.github/workflows/repository-app-check.yml')['on']),
+        && ['workflow_dispatch'] === array_keys(
+            Yaml::parseFile($root . '/.github/workflows/repository-app-check.yml')['on'],
+        ),
     'Keep the seven public contracts separate from the dispatch-only App executor.',
 );
 $assertions += 6;
