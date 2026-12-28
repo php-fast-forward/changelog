@@ -46,8 +46,11 @@ final class GitHubInput
     #[Option(description: 'Current human-granted history-maintenance label.')]
     public ?string $maintenanceLabel = null;
 
-    #[Option(description: 'Exact signed PR head.')]
+    #[Option(description: 'Exact immutable PR head.')]
     public ?string $expectedHeadSha = null;
+
+    #[Option(description: 'Verified dependency Bot login: dependabot[bot] or renovate[bot].')]
+    public ?string $bot = null;
 
     #[Option(description: 'Comma-separated dependency names.')]
     public ?string $dependencyNames = null;

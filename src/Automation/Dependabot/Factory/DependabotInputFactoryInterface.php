@@ -37,6 +37,7 @@ interface DependabotInputFactoryInterface
      *                                                security evidence.
      * @param  bool             $includeDev           Whether direct development dependency updates may generate a fragment.
      * @param  bool             $includeActions       Whether GitHub Actions dependency updates may generate a fragment.
+     * @param  string           $bot                  Canonical verified dependency Bot login; defaults to Dependabot for compatibility.
      * @return DependabotInput  Validated deterministic dependency metadata with deduplicated sorted packages and alerts.
      * @throws RuntimeException When trusted package, scope, ecosystem, PR/head or alert metadata is unsafe or
      *                          unsupported.
@@ -50,5 +51,6 @@ interface DependabotInputFactoryInterface
         array $securityAlertNumbers = [],
         bool $includeDev = true,
         bool $includeActions = true,
+        string $bot = 'dependabot[bot]',
     ): DependabotInput;
 }

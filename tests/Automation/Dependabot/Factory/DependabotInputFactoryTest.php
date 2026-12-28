@@ -130,6 +130,35 @@ final class DependabotInputFactoryTest extends TestCase
         );
     }
 
+    /** Only the verified skills route is supported for official Renovate; it never grants security classification. */
+    #[Test]
+    #[TestWith(['renovate[bot]', 'github-skills', 'direct:development', [], true])]
+    #[TestWith(['renovate[bot]', 'composer', 'direct:development', [], false])]
+    #[TestWith(['renovate[bot]', 'github-skills', 'direct:production', [], false])]
+    #[TestWith(['renovate[bot]', 'github-skills', 'direct:development', [9], false])]
+    #[TestWith(['foreign[bot]', 'github-skills', 'direct:development', [], false])]
+    public function verifiesTheDependencyBotContract(
+        string $bot,
+        string $ecosystem,
+        string $type,
+        array $alerts,
+        bool $valid,
+    ): void {
+        if (! $valid) {
+            $this->expectException(RuntimeException::class);
+        }
+        $input = $this->factory()->create(
+            7,
+            str_repeat('a', 40),
+            ['owner/package'],
+            $type,
+            $ecosystem,
+            $alerts,
+            bot: $bot,
+        );
+        self::assertSame($bot, $input->bot);
+    }
+
     private function factory(): DependabotInputFactory
     {
         return new DependabotInputFactory();

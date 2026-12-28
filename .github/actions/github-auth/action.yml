@@ -91,7 +91,7 @@ runs:
             FF_PULL_REQUESTS=write
             FF_ISSUES=read
             ;;
-          dependabot|publish)
+          dependabot|renovate|publish)
             FF_CONTENTS=write
             FF_PULL_REQUESTS=read
             ;;
@@ -125,10 +125,10 @@ runs:
                 exit 1
               fi
               ;;
-            dependabot:pull_request_target)
-              if [[ "$FF_AUTH_ACTION" == closed || "$FF_AUTH_AUTHOR" != 'dependabot[bot]' \
+            dependabot:pull_request_target|renovate:pull_request_target)
+              if [[ "$FF_AUTH_ACTION" == closed || "$FF_AUTH_AUTHOR" != "${FF_AUTH_OPERATION}[bot]" \
                   || "$FF_AUTH_HEAD_REPOSITORY" != "$FF_AUTH_REPOSITORY" ]]; then
-                echo '::error::App fragment authentication requires an open same-repository Dependabot event.'
+                echo '::error::App fragment authentication requires an open same-repository dependency Bot event.'
                 exit 1
               fi
               ;;

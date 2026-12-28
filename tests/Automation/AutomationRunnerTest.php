@@ -325,17 +325,19 @@ final class AutomationRunnerTest extends TestCase
     #[TestWith(['created', 'false', 'true', false, true])]
     #[TestWith(['filtered', true, false, true, false])]
     #[TestWith(['unchanged', null, null, true, true])]
+    #[TestWith(['created', true, true, true, true, 'renovate[bot]'])]
     public function dependabotParsesOnlyExplicitTrustedMetadata(
         string $status,
         mixed $dev,
         mixed $actions,
         bool $expectedDev,
         bool $expectedActions,
+        string $bot = 'dependabot[bot]',
     ): void {
         $input = new DependabotInput(7, $this->sha(), ['vendor/one', 'vendor/two'], 'direct:production', 'composer', [
             2,
             3,
-        ], $expectedDev, $expectedActions);
+        ], $expectedDev, $expectedActions, $bot);
         $dependabotInputs = $this->createMock(DependabotInputFactoryInterface::class);
         $dependabotInputs->expects(self::once())->method('create')->with(
             7,
@@ -346,6 +348,7 @@ final class AutomationRunnerTest extends TestCase
             [2, 3],
             $expectedDev,
             $expectedActions,
+            $bot,
         )->willReturn(
             $input,
         );
@@ -353,7 +356,7 @@ final class AutomationRunnerTest extends TestCase
         $dependabot->expects(self::once())->method('synchronize')->with($this->options(), $input)->willReturn(
             new DependabotFragmentResult($status, '.changelog/dependabot-7.md', $this->sha(), ['safe detail']),
         );
-        $inputs = ['pull-request' => '7', 'expected-head-sha' => $this->sha(), 'dependency-names' => ' vendor/one, vendor/two ', 'dependency-type' => 'direct:production', 'ecosystem' => 'composer', 'security-alert-numbers' => '[2,3]'];
+        $inputs = ['bot' => $bot, 'pull-request' => '7', 'expected-head-sha' => $this->sha(), 'dependency-names' => ' vendor/one, vendor/two ', 'dependency-type' => 'direct:production', 'ecosystem' => 'composer', 'security-alert-numbers' => '[2,3]'];
         if (null !== $dev) {
             $inputs['include-dev'] = $dev;
             $inputs['include-actions'] = $actions;

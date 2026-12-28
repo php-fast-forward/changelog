@@ -1,5 +1,5 @@
 name: Fast Forward Changelog Dependabot
-description: "Create one deterministic fragment from verified Dependabot metadata."
+description: "Create one deterministic fragment from verified dependency Bot metadata."
 
 inputs:
   working-directory:
@@ -59,6 +59,10 @@ inputs:
   expected-head-sha:
     description: "Immutable PR head inspected by the trusted caller."
     required: true
+
+  bot:
+    description: "Verified dependency Bot login; Dependabot by default, or official Renovate for GitHub skill updates."
+    default: "dependabot[bot]"
 
   dependency-names:
     description: "Comma-separated package names from verified Dependabot metadata."
@@ -129,6 +133,7 @@ runs:
         FF_INPUT_SOURCE: ${{ inputs.source }}
         FF_INPUT_PULL_REQUEST: ${{ inputs.pull-request }}
         FF_INPUT_EXPECTED_HEAD_SHA: ${{ inputs.expected-head-sha }}
+        FF_INPUT_BOT: ${{ inputs.bot }}
         FF_INPUT_DEPENDENCY_NAMES: ${{ inputs.dependency-names }}
         FF_INPUT_DEPENDENCY_TYPE: ${{ inputs.dependency-type }}
         FF_INPUT_ECOSYSTEM: ${{ inputs.ecosystem }}
@@ -136,6 +141,11 @@ runs:
         FF_INPUT_INCLUDE_DEV: ${{ inputs.include-dev }}
         FF_INPUT_INCLUDE_ACTIONS: ${{ inputs.include-actions }}
       run: |
+        # Preserve the existing binary contract for Dependabot before the next compiled release.
+        bot_args=()
+        if [[ "$FF_INPUT_BOT" != 'dependabot[bot]' ]]; then
+          bot_args+=("--bot=$FF_INPUT_BOT")
+        fi
         php "$FF_CHANGELOG_BINARY" \
           "github" \
           "dependabot" \
@@ -151,6 +161,7 @@ runs:
           "--source=$FF_INPUT_SOURCE" \
           "--pull-request=$FF_INPUT_PULL_REQUEST" \
           "--expected-head-sha=$FF_INPUT_EXPECTED_HEAD_SHA" \
+          "${bot_args[@]}" \
           "--dependency-names=$FF_INPUT_DEPENDENCY_NAMES" \
           "--dependency-type=$FF_INPUT_DEPENDENCY_TYPE" \
           "--ecosystem=$FF_INPUT_ECOSYSTEM" \

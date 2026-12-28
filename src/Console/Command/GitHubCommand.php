@@ -31,7 +31,7 @@ use Throwable;
 /** Exposes the existing trusted automation services through the ordinary packaged CLI. */
 #[AsCommand(
     name: 'github',
-    description: 'Run an explicit GitHub check, PR status, Dependabot, version, publish or history operation.',
+    description: 'Run an explicit GitHub check, PR status, dependency fragment, version, publish or history operation.',
 )]
 final readonly class GitHubCommand
 {

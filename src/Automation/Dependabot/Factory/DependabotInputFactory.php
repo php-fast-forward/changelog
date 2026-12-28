@@ -37,6 +37,7 @@ final readonly class DependabotInputFactory implements DependabotInputFactoryInt
      *                                                security evidence.
      * @param  bool             $includeDev           Whether direct development dependency updates may generate a fragment.
      * @param  bool             $includeActions       Whether GitHub Actions dependency updates may generate a fragment.
+     * @param  string           $bot                  Canonical verified dependency Bot login; defaults to Dependabot for compatibility.
      * @return DependabotInput  Validated deterministic dependency metadata with deduplicated sorted packages and alerts.
      * @throws RuntimeException When trusted package, scope, ecosystem, PR/head or alert metadata is unsafe or
      *                          unsupported.
@@ -50,6 +51,7 @@ final readonly class DependabotInputFactory implements DependabotInputFactoryInt
         array $securityAlertNumbers = [],
         bool $includeDev = true,
         bool $includeActions = true,
+        string $bot = 'dependabot[bot]',
     ): DependabotInput {
         $ecosystem = match ($ecosystem) {
             'github_actions' => 'github-actions',
@@ -57,7 +59,9 @@ final readonly class DependabotInputFactory implements DependabotInputFactoryInt
             default => $ecosystem,
         };
 
-        if ($pullRequest < 1 || ! GitHubEvidence::sha($expectedHeadSha) || [] === $packageNames
+        if (! in_array($bot, ['dependabot[bot]', 'renovate[bot]'], true)
+            || ('renovate[bot]' === $bot && ('github-skills' !== $ecosystem || 'direct:development' !== $dependencyType || [] !== $securityAlertNumbers))
+            || $pullRequest < 1 || ! GitHubEvidence::sha($expectedHeadSha) || [] === $packageNames
             || ! in_array($dependencyType, ['direct:production', 'direct:development', 'indirect'], true)
             || 1 !== preg_match('/\A[a-z][a-z0-9-]*\z/', $ecosystem)
         ) {
@@ -97,6 +101,7 @@ final readonly class DependabotInputFactory implements DependabotInputFactoryInt
             $securityAlertNumbers,
             $includeDev,
             $includeActions,
+            $bot,
         );
     }
 }

@@ -32,6 +32,7 @@ final readonly class DependabotInput
      *                                           security evidence.
      * @param bool         $includeDev           Whether direct development dependency updates may generate a fragment.
      * @param bool         $includeActions       Whether GitHub Actions dependency updates may generate a fragment.
+     * @param string       $bot                  Canonical verified dependency Bot login.
      */
     public function __construct(
         public int $pullRequest,
@@ -42,5 +43,6 @@ final readonly class DependabotInput
         public array $securityAlertNumbers = [],
         public bool $includeDev = true,
         public bool $includeActions = true,
+        public string $bot = 'dependabot[bot]',
     ) {}
 }

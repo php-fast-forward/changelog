@@ -67,6 +67,7 @@ final readonly class AutomationRunner implements AutomationRunnerInterface
             'security-alert-numbers',
             'include-dev',
             'include-actions',
+            'bot',
         ],
         'version' => [
             'base-branch',
@@ -315,6 +316,7 @@ final readonly class AutomationRunner implements AutomationRunnerInterface
             $alerts,
             $this->boolean($inputs, 'include-dev', true),
             $this->boolean($inputs, 'include-actions', true),
+            $this->text($inputs, 'bot', 'dependabot[bot]'),
         );
         $result = $this->dependabot->synchronize($options, $input);
         $this->assertStatus($result->status, $result->diagnostics);

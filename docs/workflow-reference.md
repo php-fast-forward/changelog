@@ -332,6 +332,7 @@ Each Action accepts its applicable shared rows and all its rows below:
 | Feedback | `base-branch` | `${{ github.event.repository.default_branch }}` | Maintained release line. |
 | Feedback | `publish-status` | `'false'` | Write the exact-head commit status when `'true'`; this Action does not post a comment itself. |
 | Dependabot | `pull-request` | Required | Verified Dependabot PR number. |
+| Dependabot | `bot` | `dependabot[bot]` | Verified Bot login; `renovate[bot]` supports GitHub skill updates. |
 | Dependabot | `expected-head-sha` | Required | Immutable inspected head; the reusable calls this input `head-sha`. |
 | Dependabot | `dependency-names` | Required | Comma-separated package names from verified metadata. |
 | Dependabot | `dependency-type` | Required | Verified `direct:production`, `direct:development` or `indirect`. |
@@ -384,7 +385,7 @@ are listed here for readers composing the underlying steps. All are strings.
 | `github-auth` | `token` | `''` | Existing token; mutually exclusive with App credentials. |
 | `github-auth` | `fallback-token` | Required | Built-in job token used without custom authentication. |
 | `github-auth` | `repository` | Required | Exact receiving `owner/name`. |
-| `github-auth` | `operation` | Required | `version`, `dependabot`, `publish`, `status`, `comment` or `history`, selecting fixed minimum token permissions. |
+| `github-auth` | `operation` | Required | `version`, `dependabot`, `renovate`, `publish`, `status`, `comment` or `history`, selecting fixed minimum token permissions. |
 | `github-auth` | `read-dependabot-alerts` | `'false'` | Request alert-read permission for explicit trusted metadata. |
 | `github-auth` | `base-branch` | `''` | Selected release line for trusted push/manual events. |
 | `github-auth` | `automation-actor` | `''` | Expected managed Bot when ownership is verified. |
