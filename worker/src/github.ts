@@ -1,4 +1,5 @@
 import { createAppAuth } from '@octokit/auth-app';
+import type { Target } from './settings';
 
 const central = 'php-fast-forward/changelog';
 const workflow = 'repository-app-check.yml';
@@ -6,7 +7,6 @@ const dispatchPath = `/repos/${central}/actions/workflows/${workflow}`;
 const checkName = 'Changelog App';
 const sha = /^[0-9a-f]{40}$/;
 
-type Target = { installation: number; repositoryId: number; repository: string };
 type Repository = { id: number; full_name: string; private: boolean };
 type Check = { id: number; app: { id: number }; head_sha: string; external_id: string; name: string };
 type Run = {
@@ -116,9 +116,11 @@ export class GitHub {
     if (pull.state !== 'open' || !sha.test(head.sha) || !sha.test(base.sha) || !base.ref) {
       throw new Error('Incomplete pull request');
     }
-    // Re-evaluate a removed and re-applied grant even when the final label set is the same.
     const labels = pull.labels.map(label => label.name).sort();
-    const policy = JSON.stringify([pull.user.id, head.ref, labels, pull.updated_at]);
+    const { settings } = this.target;
+    // Only active grants need to detect removal and reapplication between snapshots.
+    const grant = labels.some(label => label === settings['waiver-label'] || label === settings['maintenance-label']);
+    const policy = JSON.stringify([pull.user.id, head.ref, labels, grant ? pull.updated_at : null]);
     return { head: head.sha, base: base.sha, branch: base.ref, policy };
   }
 

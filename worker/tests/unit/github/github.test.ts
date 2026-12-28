@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitHub } from '../../../src/github';
+import { targets } from '../../../src/settings';
 
 vi.mock('@octokit/auth-app', () => ({
   createAppAuth: ({ appId }: { appId: number }) => async () => ({ token: `app-${appId}` }),
@@ -11,7 +12,11 @@ const env = {
   APP_ID: '1', APP_PRIVATE_KEY: 'test', DISPATCH_APP_ID: '2', DISPATCH_PRIVATE_KEY: 'test',
   DISPATCH_INSTALLATION_ID: '3', DISPATCH_ACTOR_ID: '4', EXECUTOR_REPOSITORY_ID: '5', EXECUTOR_SHA: base,
 } as Env;
-const target = { installation: 6, repositoryId: 7, repository: 'example/widgets' };
+function configuredTarget(settings: Record<string, string> = {}) {
+  const entry = { installation: 6, repositoryId: 7, repository: 'example/widgets', branch: 'main', settings };
+  return targets({ REPOSITORIES: JSON.stringify([entry]) })[0]!;
+}
+const target = configuredTarget();
 const repo = { id: 7, full_name: target.repository, private: false };
 const central = { id: 5, full_name: 'php-fast-forward/changelog', private: false };
 const pull = {
@@ -82,6 +87,27 @@ describe('installation access and PR evidence', () => {
     expect(await client.snapshot(10)).not.toEqual(snapshot);
     grant(read); send({ ...pull, state: 'closed' });
     expect(await client.snapshot(10)).toBeNull();
+  });
+
+  it('keeps an ordinary PR claim valid when only a comment changes', async () => {
+    grant(read); send(pull);
+    const original = await client.snapshot(10);
+    grant(read); send({ ...pull, updated_at: '2026-01-01T00:00:05Z' });
+    expect(await client.snapshot(10)).toEqual(original);
+  });
+
+  it.each([
+    ['waiver-label', 'changelog-not-required'],
+    ['maintenance-label', 'changelog-maintenance'],
+  ])('rechecks active %s grants under default and custom settings', async (key, label) => {
+    const custom = new GitHub(env, configuredTarget({ [key]: 'approved' }));
+    for (const [api, name] of [[client, label], [custom, 'approved']] as const) {
+      const granted = { ...pull, labels: [{ name }] };
+      grant(read); send(granted);
+      const original = await api.snapshot(10);
+      grant(read); send({ ...granted, updated_at: '2026-01-01T00:00:05Z' });
+      expect(await api.snapshot(10)).not.toEqual(original);
+    }
   });
 
   it('rejects a PR belonging to a different repository', async () => {
