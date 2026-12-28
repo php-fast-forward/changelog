@@ -3,7 +3,7 @@ name: 'Repository: Tests'
 on:
   pull_request:
   workflow_dispatch:
-    inputs:
+    inputs: &version-inputs
       version-pr:
         type: number
         default: 0
@@ -14,16 +14,7 @@ on:
         type: string
         default: ''
   workflow_call:
-    inputs:
-      version-pr:
-        type: number
-        default: 0
-      version-head:
-        type: string
-        default: ''
-      version-base:
-        type: string
-        default: ''
+    inputs: *version-inputs
     outputs:
       artifact:
         description: Fully qualified canonical executable artifact ID.
@@ -236,19 +227,22 @@ jobs:
             exit 1
           fi
 
-      - name: Explain The Editorial Validation Scope
+      - &explain-editorial-scope
+        name: Explain The Editorial Validation Scope
         if: needs.impact.outputs.runtime == 'false'
         shell: bash
         run: echo 'No runtime inputs changed. Changelog contribution validation remains required.' >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Check Out Repository
+      - &checkout-runtime
+        name: Check Out Repository
         if: needs.impact.outputs.runtime == 'true'
         uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.version-head || github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
-      - name: Set Up PHP
+      - &setup-php-83
+        name: Set Up PHP
         if: needs.impact.outputs.runtime == 'true'
         uses: shivammathur/setup-php@2.41.0
         with:
@@ -295,7 +289,8 @@ jobs:
         components: ['7.4']
 
     steps:
-      - name: Require A Complete Validation Decision
+      - &require-validation-scope
+        name: Require A Complete Validation Decision
         env:
           FF_RESULT: ${{ needs.impact.result }}
           FF_RUNTIME: ${{ needs.impact.outputs.runtime }}
@@ -306,25 +301,9 @@ jobs:
             exit 1
           fi
 
-      - name: Explain The Editorial Validation Scope
-        if: needs.impact.outputs.runtime == 'false'
-        shell: bash
-        run: echo 'No runtime inputs changed. Changelog contribution validation remains required.' >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Check Out Repository
-        if: needs.impact.outputs.runtime == 'true'
-        uses: actions/checkout@v7.0.1
-        with:
-          ref: ${{ inputs.version-head || github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
-
-      - name: Set Up PHP
-        if: needs.impact.outputs.runtime == 'true'
-        uses: shivammathur/setup-php@2.41.0
-        with:
-          php-version: '8.3'
-          coverage: none
-          tools: composer:v2
+      - *explain-editorial-scope
+      - *checkout-runtime
+      - *setup-php-83
 
       - name: Isolate Composer State
         if: needs.impact.outputs.runtime == 'true'
@@ -455,28 +434,9 @@ jobs:
             integration-arguments: --exclude-group windows-references --exclude-group windows-provenance
 
     steps:
-      - name: Require A Complete Validation Decision
-        env:
-          FF_RESULT: ${{ needs.impact.result }}
-          FF_RUNTIME: ${{ needs.impact.outputs.runtime }}
-        shell: bash
-        run: |
-          if [[ "$FF_RESULT" != 'success' || ! "$FF_RUNTIME" =~ ^(true|false)$ ]]; then
-            echo '::error::Validation scope failed or is incomplete; this required check cannot pass.'
-            exit 1
-          fi
-
-      - name: Explain The Editorial Validation Scope
-        if: needs.impact.outputs.runtime == 'false'
-        shell: bash
-        run: echo 'No runtime inputs changed. Changelog contribution validation remains required.' >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Check Out Repository
-        if: needs.impact.outputs.runtime == 'true'
-        uses: actions/checkout@v7.0.1
-        with:
-          ref: ${{ inputs.version-head || github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
+      - *require-validation-scope
+      - *explain-editorial-scope
+      - *checkout-runtime
 
       - name: Set Up PHP
         if: needs.impact.outputs.runtime == 'true'
