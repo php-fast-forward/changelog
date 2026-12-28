@@ -90,9 +90,10 @@ PRs after changing settings. The PR cannot supply a different template.
   identity before the Worker grants read access.
 - The central job has 15 minutes. The Worker allows 20 minutes including
   queue time. Completed jobs expire after seven days. The latest check ID,
-  attempt and revision stay associated with each open PR until it changes or
-  closes so **Re-run** still works. A manual central dispatch
-  cannot claim another job.
+  head SHA, attempt and revision stay with each open PR until it changes or
+  closes. Both `check_run.rerequested` and `check_suite.rerequested` can
+  [start a new attempt](../docs/github-app-validation.md#run-the-check-again).
+  A manual central dispatch cannot claim another job.
 - The public executor revision lookup uses GitHub's unauthenticated rate
   limit. List operations stop at ten pages of 100 records. Investigate a
   rate limit or incomplete comparison before retrying. Never infer success

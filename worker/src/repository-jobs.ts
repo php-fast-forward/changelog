@@ -23,7 +23,7 @@ type Job = {
   result?: JobResult;
   closed?: boolean;
 };
-type Current = string | (Required<Pick<Job, 'check' | 'attempt' | 'revision'>> & { closed: true });
+type Current = string | (Required<Pick<Job, 'check' | 'attempt' | 'revision'>> & { closed: true; head?: string });
 type Work = JobEvent | { type: 'job'; id: string };
 type Task = { key: string; body: string; tries: number; due: number };
 
@@ -147,6 +147,15 @@ export class RepositoryJobs extends DurableObject<Env> {
         return;
       }
       case 'pr': await this.refresh(api, target, event.pr); break;
+      case 'suite':
+        for (const [, current] of this.kv.list<Current>({prefix: 'pr:'})) {
+          const prior = typeof current === 'string' ? this.kv.get<Job>(current) : current;
+          // Older compact records lack a head and cannot prove membership in this suite.
+          if (prior?.check && prior.head === event.head) {
+            this.schedule(`${task.key}:${prior.check}`, { type: 'rerun', check: prior.check });
+          }
+        }
+        break;
       case 'rerun': {
         const pr = this.kv.get<number>(`check:${event.check}`);
         if (pr) await this.refresh(api, target, pr, event.check);
@@ -193,7 +202,7 @@ export class RepositoryJobs extends DurableObject<Env> {
         const job = this.kv.get<Job>(task.key);
         if (job?.closed && job.check && this.kv.get(`pr:${job.pr}`) === job.id) {
           this.kv.put(`pr:${job.pr}`, {
-            check: job.check, attempt: job.attempt, revision: job.revision, closed: true,
+            check: job.check, head: job.head, attempt: job.attempt, revision: job.revision, closed: true,
           } satisfies Current);
           this.kv.delete(job.id);
         }
