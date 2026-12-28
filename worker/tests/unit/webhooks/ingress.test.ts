@@ -66,6 +66,30 @@ describe('GitHub webhook ingress', () => {
     expect(enqueue.mock.calls.map(call => call[2])).toEqual([{ type: 'push' }, { type: 'rerun', check: 43 }]);
   });
 
+  it('routes a signed suite rerun by head even without a PR list', async () => {
+    const head = 'a'.repeat(40);
+    const suite = { app: { id: 5 }, head_sha: head };
+    const request = { ...target, action: 'rerequested', check_suite: suite };
+    expect((await send('check_suite', request, 'sha256=' + '0'.repeat(64))).status).toBe(401);
+    expect((await send('check_suite', { ...request, action: 'completed' })).status).toBe(204);
+    expect((await send('check_suite', { ...request, check_suite: { ...suite, app: { id: 6 } } })).status).toBe(204);
+    expect((await send('check_suite', { ...request, installation: { id: 11 } })).status).toBe(204);
+    expect((await send('check_suite', { ...request, repository: { id: 9 } })).status).toBe(204);
+    expect(enqueue).not.toHaveBeenCalled();
+    expect((await send('check_suite', request)).status).toBe(202);
+    expect(getByName).toHaveBeenCalledWith('10:7');
+    expect(enqueue).toHaveBeenCalledWith('delivery-1', { installation: 10, repositoryId: 7 }, { type: 'suite', head });
+  });
+
+  it('rejects malformed suite reruns without scheduling work', async () => {
+    const app = { id: 5 };
+    for (const check_suite of [undefined, {}, { app }, { app, head_sha: 'HEAD' },
+      { app, head_sha: 'A'.repeat(40) }, { app, head_sha: ['a'.repeat(40)] }, { head_sha: 'a'.repeat(40) }]) {
+      expect((await send('check_suite', { ...target, action: 'rerequested', check_suite })).status).toBe(400);
+    }
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
   it('scopes removals and suspension to affected repositories in the installation', async () => {
     const removed = { ...target, action: 'removed', repositories_removed: [{ id: 8 }, { id: 9 }] };
     await send('installation_repositories', removed);

@@ -10,9 +10,11 @@ and the [release workflow](reusable-lifecycle.md) in place. The App cannot edit
 files, approve or merge PRs, create tags or publish releases. For credentials
 inside an existing caller, use [automatic CI with a GitHub App](github-app.md).
 
-**Deployment status.** Local tests use synthetic events. Installation, real
-webhook delivery, hosted execution and the check on a consumer PR still need
-separate authorization and verification.
+**Deployment status.** The staging Worker is active. The two private Apps
+are limited to the test repository and the central executor, respectively.
+[The test PR](https://github.com/php-fast-forward/changelog-app-test/pull/1)
+failed for a missing fragment and passed after the contributor added it.
+Other cases still need verification. No other repositories have migrated.
 
 ## Follow one pull request
 
@@ -42,6 +44,15 @@ Suppose a contributor opens a PR without a fragment.
    check fails. Adding a fragment and pushing a new commit starts another
    check. A late result from the first commit cannot approve the second one.
 
+## Run the check again
+
+Open the PR's **Checks** tab, expand **Fast Forward Changelog**, select
+**Changelog App** and click **Re-run all checks**. This sends
+`check_suite.rerequested`. The Worker verifies `check_suite.app.id` and
+only retries checks it already tracks for the current PR head matching
+`check_suite.head_sha`. A request for an individual check still works through
+`check_run.rerequested`.
+
 ## Configure the service after approval
 
 Start with one public test repository containing synthetic data. Confirm
@@ -70,9 +81,11 @@ artifacts are visible to others. Keep private repositories out of this setup.
    trailing slash. Deploy the reviewed revision only after approval. Record
    the deployment ID and verify the endpoint before enabling delivery.
 4. Set the Changelog App webhook URL to `https://<worker-host>/github/webhooks`.
-   Select JSON and subscribe to pull requests, pushes and check runs. Verify
-   the signed ping and installation events. Install the App on the chosen
-   repository and confirm the permissions GitHub actually granted.
+   Select JSON and subscribe to pull requests, pushes and check runs. With
+   Checks write access, the App automatically receives
+   [check suite events](https://docs.github.com/en/webhooks/webhook-events-and-payloads#check_suite).
+   Verify the signed ping and installation events. Install the App on the
+   chosen repository and confirm the permissions GitHub actually granted.
 5. Add the installation and repository IDs to `REPOSITORIES` with the reviewed
    base branch and settings. Match the existing [check inputs](workflow-reference.md),
    including paths, waiver and maintenance labels, managed branch, bot identity

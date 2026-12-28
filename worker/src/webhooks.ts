@@ -5,6 +5,7 @@ export type JobEvent =
   | { type: 'pr'; pr: number }
   | { type: 'push' }
   | { type: 'rerun'; check: number }
+  | { type: 'suite'; head: string }
   | { type: 'revoke' };
 
 type Payload = {
@@ -16,6 +17,7 @@ type Payload = {
   number?: number;
   ref?: string;
   check_run?: { id: number; app: { id: number } };
+  check_suite?: { head_sha: string; app: { id: number } };
 };
 
 const pullActions = new Set(['opened', 'reopened', 'synchronize', 'edited', 'labeled', 'unlabeled', 'closed']);
@@ -35,7 +37,7 @@ export async function webhook(headers: Headers, raw: string, env: Env): Promise<
   const payload = parsePayload(raw);
   if (!delivery || !/^[\w-]{1,128}$/.test(delivery) || !name || !payload) return empty(400);
   if (name === 'ping') return empty(200);
-  if (!['pull_request', 'push', 'check_run', 'installation', 'installation_repositories'].includes(name)) return empty(204);
+  if (!['pull_request', 'push', 'check_run', 'check_suite', 'installation', 'installation_repositories'].includes(name)) return empty(204);
 
   const installation = payload.installation?.id;
   if (!id(installation)) return empty(400);
@@ -69,10 +71,18 @@ export async function webhook(headers: Headers, raw: string, env: Env): Promise<
     await enqueue(repositoryId, { type: 'push' });
   } else {
     if (action !== 'rerequested') return empty(204);
-    const check = payload.check_run;
-    if (!id(check?.id) || !id(check.app?.id)) return empty(400);
-    if (String(check.app.id) !== env.APP_ID) return empty(204);
-    await enqueue(repositoryId, { type: 'rerun', check: check.id });
+    const app = name === 'check_suite' ? payload.check_suite?.app : payload.check_run?.app;
+    if (!id(app?.id)) return empty(400);
+    if (String(app.id) !== env.APP_ID) return empty(204);
+    if (name === 'check_suite') {
+      const head = payload.check_suite?.head_sha;
+      if (typeof head !== 'string' || !/^[0-9a-f]{40}$/.test(head)) return empty(400);
+      await enqueue(repositoryId, { type: 'suite', head });
+    } else {
+      const check = payload.check_run?.id;
+      if (!id(check)) return empty(400);
+      await enqueue(repositoryId, { type: 'rerun', check });
+    }
   }
   return empty(202);
 }
