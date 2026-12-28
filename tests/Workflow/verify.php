@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use FastForward\Changelog\Tests\Workflow\IntegrationDiagnosticsFixture;
+use FastForward\Changelog\Tests\Workflow\WindowsPartitionFixture;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Process\Process;
 use Symfony\Component\Yaml\Yaml;
@@ -115,9 +117,7 @@ $repositoryCi = Yaml::parseFile($root . '/.github/workflows/repository-ci.yml');
 $repositoryDocumentation = Yaml::parseFile($root . '/.github/workflows/repository-documentation.yml');
 $assertions = 0;
 
-require __DIR__ . '/IntegrationDiagnosticsFixture.php';
 $assertions += IntegrationDiagnosticsFixture::verify($root, $repositoryCi['jobs']['tests']);
-require __DIR__ . '/WindowsPartitionFixture.php';
 $assertions += WindowsPartitionFixture::verify($root, $repositoryCi['jobs']);
 
 $consumerData = workflowStep($feedback['jobs']['status'], 'Check Out Consumer Data Without Executing It');
