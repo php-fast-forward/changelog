@@ -18,6 +18,8 @@ namespace FastForward\Changelog\Markdown;
 /** Projects source-backed Markdown classification into the library's release-entry presentation. */
 final class BlockStructure
 {
+    public const string RELEASE_BOUNDARY = '## Fast Forward Boundary';
+
     /**
      * Exposes a first-line principal marker without inferring container grammar independently.
      *
@@ -116,7 +118,7 @@ final class BlockStructure
     public static function hasUncontainedHtmlTail(string $description): bool
     {
         return SourceDocument::analyze(self::wrapDescription($description))->hidesAppendedLine(
-            '## Fast Forward Boundary',
+            self::RELEASE_BOUNDARY,
         );
     }
 
