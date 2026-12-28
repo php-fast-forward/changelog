@@ -66,11 +66,17 @@ The GitHub repository selector is `php-fast-forward/changelog`; the resolved
 donor is named `fast-forward/changelog` by its Composer manifest. Use the donor
 name shown by `skills:show` when filtering updates.
 
+After a reviewed Renovate change to `skills.json`, synchronize the same selected
+refs to refresh an existing ignored `.agents/skills` copy. No generated skill
+files or new lockfile need to be committed for this route.
+
 Inspect the report and complete copied payload. Normal approved Composer
 install/update invokes synchronization when auto-sync is enabled. With
 `llm/skills 1.15`, `--no-scripts` alone does not disable the plugin's auto-sync;
 use `auto-sync:false` for deliberate manual synchronization or `--no-plugins` to
-prevent plugin loading. Recheck behavior when changing manager versions.
+prevent plugin loading. Later manager versions can skip this automatic hook in CI; use their documented
+explicit `composer skills:update` when CI needs the installed payload. Recheck
+behavior when changing manager versions.
 
 The guided Changelog `install` operation has a narrower execution boundary:
 Composer commands always disable plugins/scripts, and synchronization uses the

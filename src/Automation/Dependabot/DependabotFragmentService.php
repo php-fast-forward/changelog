@@ -60,7 +60,7 @@ final readonly class DependabotFragmentService implements DependabotFragmentServ
      */
     public function synchronize(ReleaseOptions $options, DependabotInput $input): DependabotFragmentResult
     {
-        $id = 'dependabot-' . $input->pullRequest . '.md';
+        $id = ('renovate[bot]' === $input->bot ? 'renovate-' : 'dependabot-') . $input->pullRequest . '.md';
         $path = $options->fragmentDirectory . '/' . $id;
         $writing = false;
 
@@ -74,6 +74,7 @@ final readonly class DependabotFragmentService implements DependabotFragmentServ
                 $input->securityAlertNumbers,
                 $input->includeDev,
                 $input->includeActions,
+                $input->bot,
             );
             $rejection = $this->metadataRejection($options, $input, $path);
 
@@ -89,17 +90,17 @@ final readonly class DependabotFragmentService implements DependabotFragmentServ
                     status: 'refused',
                     path: $path,
                     commitSha: null,
-                    diagnostics: ['An open same-repository Dependabot Bot PR at the supplied head is required.'],
+                    diagnostics: ['An open same-repository dependency Bot PR at the supplied head is required.'],
                 );
             }
-            $account = $this->github->request('GET', '/users/dependabot%5Bbot%5D');
+            $account = $this->github->request('GET', '/users/' . rawurlencode($input->bot));
 
-            if (! GitHubEvidence::identity($account, 'dependabot[bot]', 'Bot', $pr['user']['id'])) {
+            if (! GitHubEvidence::identity($account, $input->bot, 'Bot', $pr['user']['id'])) {
                 return new DependabotFragmentResult(
                     status: 'refused',
                     path: $path,
                     commitSha: null,
-                    diagnostics: ['Dependabot account identity could not be verified.'],
+                    diagnostics: ['Dependency Bot account identity could not be verified.'],
                 );
             }
             $category = Category::Changed;
@@ -116,9 +117,12 @@ final readonly class DependabotFragmentService implements DependabotFragmentServ
                 ', ',
                 array_map(static fn(string $name): string => '`' . $name . '`', $input->packageNames),
             );
-            $legacyDescription = ('pt-BR' === $options->locale ? 'Atualizar dependências: ' : 'Update dependencies: ') . $packages . '.';
+            $renovate = 'renovate[bot]' === $input->bot;
+            $legacyDescription = $renovate
+                ? ('pt-BR' === $options->locale ? 'Atualizar dependências com Renovate.' : 'Update dependencies with Renovate.')
+                : ('pt-BR' === $options->locale ? 'Atualizar dependências: ' : 'Update dependencies: ') . $packages . '.';
             $title = $this->literalTitle($pr['title'] ?? null);
-            $description = null === $title ? $legacyDescription : $title . "\n\n" . $legacyDescription;
+            $description = null === $title ? $legacyDescription : ($renovate ? $title : $title . "\n\n" . $legacyDescription);
             $contents = $this->renderFragment($id, $category, $input, $description);
             $readPath = GitHubEvidence::contentsPath($repository, $path, $input->expectedHeadSha);
             $existing = $this->github->request('GET', $readPath);
@@ -170,7 +174,7 @@ final readonly class DependabotFragmentService implements DependabotFragmentServ
             return $this->createFragment($input, $path, $readPath, $contents, $pr['head']['ref']);
         } catch (Throwable) {
             return new DependabotFragmentResult($writing ? 'conflict' : 'refused', $path, null, [
-                'Dependabot fragment operation could not be verified; inspect the branch before retrying. Response details were withheld.',
+                'Dependency fragment operation could not be verified; inspect the branch before retrying. Response details were withheld.',
             ]);
         }
     }
@@ -199,11 +203,16 @@ final readonly class DependabotFragmentService implements DependabotFragmentServ
             || [] !== array_intersect(explode('/', $options->fragmentDirectory), ['.', '..'])
             || ! GitHubEvidence::sha(
                 $input->expectedHeadSha,
-            ) || $input->pullRequest < 1 || [] === $input->packageNames
+            ) || $input->pullRequest < 1 || ('dependabot[bot]' === $input->bot && [] === $input->packageNames)
         ) {
             return new DependabotFragmentResult('refused', $path, null, [
                 'Dependabot writes require an explicit repository, validated metadata and a canonical repository-relative fragment directory.',
             ]);
+        }
+
+        // Renovate's configuration owns dependency selection; do not infer its scope from PR prose.
+        if ('renovate[bot]' === $input->bot) {
+            return null;
         }
 
         if ((! $input->includeDev && 'direct:development' === $input->dependencyType)
@@ -224,7 +233,7 @@ final readonly class DependabotFragmentService implements DependabotFragmentServ
     }
 
     /**
-     * Creates one missing file and verifies that its sole parent is the approved Dependabot head.
+     * Creates one missing file and verifies that its sole parent is the approved dependency Bot head.
      *
      * @param  DependabotInput          $input    Validated operation settings and the immutable remote snapshot selected by the
      *                                            caller.
@@ -245,7 +254,7 @@ final readonly class DependabotFragmentService implements DependabotFragmentServ
         string $branch,
     ): DependabotFragmentResult {
         $response = $this->github->request('PUT', explode('?ref=', $readPath)[0], [
-            'message' => 'chore(changelog): add Dependabot fragment for #' . $input->pullRequest,
+            'message' => 'chore(changelog): add ' . ('renovate[bot]' === $input->bot ? 'Renovate' : 'Dependabot') . ' fragment for #' . $input->pullRequest,
             'content' => base64_encode($contents), 'branch' => $branch,
         ]);
         $commit = $response['commit']['sha'] ?? null;
@@ -299,7 +308,7 @@ final readonly class DependabotFragmentService implements DependabotFragmentServ
             category: $category,
             issue: null,
             pullRequest: $input->pullRequest,
-            author: 'dependabot[bot]',
+            author: $input->bot,
             description: $description,
             type: $impact,
         ));
@@ -379,12 +388,12 @@ final readonly class DependabotFragmentService implements DependabotFragmentServ
      * @param  string          $repository Explicit GitHub owner/name used to construct repository-scoped API endpoints.
      * @param  DependabotInput $input      Validated operation settings and the immutable remote snapshot selected by the
      *                                     caller.
-     * @return bool            Whether the live open same-repository PR belongs to Dependabot at the exact supplied head.
+     * @return bool            Whether the live open same-repository PR belongs to the selected dependency Bot at the exact supplied head.
      */
     private function trustedPullRequest(?array $pr, string $repository, DependabotInput $input): bool
     {
         return GitHubEvidence::pullRequest($pr, $repository, $input->pullRequest)
-            && GitHubEvidence::identity($pr['user'] ?? null, 'dependabot[bot]', 'Bot')
+            && GitHubEvidence::identity($pr['user'] ?? null, $input->bot, 'Bot')
             && $pr['head']['sha'] === $input->expectedHeadSha
             && ($pr['head']['ref'] ?? null) !== ($pr['base']['ref'] ?? null);
     }

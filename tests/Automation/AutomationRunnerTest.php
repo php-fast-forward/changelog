@@ -346,6 +346,7 @@ final class AutomationRunnerTest extends TestCase
             [2, 3],
             $expectedDev,
             $expectedActions,
+            'dependabot[bot]',
         )->willReturn(
             $input,
         );
@@ -363,6 +364,38 @@ final class AutomationRunnerTest extends TestCase
                 'safe detail',
             ]],
             $this->runner(compact('dependabotInputs', 'dependabot'))->run('dependabot', $inputs),
+        );
+    }
+
+    /** Renovate reaches the shared service without manufactured Dependabot metadata. */
+    #[Test]
+    public function renovateForwardsEmptyMetadataAndItsExplicitBot(): void
+    {
+        $input = new DependabotInput(7, $this->sha(), [], '', '', bot: 'renovate[bot]');
+        $dependabotInputs = $this->createMock(DependabotInputFactoryInterface::class);
+        $dependabotInputs->expects(self::once())->method('create')->with(
+            7,
+            $this->sha(),
+            [],
+            '',
+            '',
+            [],
+            true,
+            true,
+            'renovate[bot]',
+        )->willReturn(
+            $input,
+        );
+        $dependabot = $this->createMock(DependabotFragmentServiceInterface::class);
+        $dependabot->expects(self::once())->method('synchronize')->with($this->options(), $input)->willReturn(
+            new DependabotFragmentResult('created', '.changelog/renovate-7.md', $this->sha(), []),
+        );
+        self::assertSame(
+            'created',
+            $this->runner(compact('dependabotInputs', 'dependabot'))->run(
+                'dependabot',
+                ['pull-request' => '7', 'expected-head-sha' => $this->sha(), 'bot' => 'renovate[bot]'],
+            )['status'],
         );
     }
 

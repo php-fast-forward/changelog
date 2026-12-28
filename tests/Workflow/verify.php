@@ -456,7 +456,7 @@ foreach ([$feedback, $lifecycle, $repository] as $workflow) {
 $dependabot = Yaml::parseFile($root . '/.github/workflows/changelog-dependabot.yml');
 $fragment = $dependabot['jobs']['changelog'];
 $runtime = workflowStep($fragment, 'Check Out The Called Workflow Runtime');
-$operation = workflowStep($fragment, 'Run The Shared Dependabot Action');
+$operation = workflowStep($fragment, 'Run The Shared Dependency Action');
 $lifecycleFeedback = $lifecycle['jobs']['feedback'];
 verifyWorkflow(
     '${{ fromJSON(toJSON(job)).workflow_sha }}' === $runtime['with']['ref']
@@ -805,7 +805,9 @@ foreach (['changelog', 'changelog-dependabot', 'changelog-history', 'changelog-p
                         : '${{ secrets.app-private-key }}') === $authentication['with']['app-private-key']
                     && '${{ secrets.token }}' === $authentication['with']['token']
                     && '${{ github.token }}' === $authentication['with']['fallback-token']
-                    && $operation === $authentication['with']['operation']
+                    && ('changelog-dependabot' === $entrypoint
+                        ? "\${{ github.event.pull_request.user.login == 'renovate[bot]' && 'renovate' || 'dependabot' }}"
+                        : $operation) === $authentication['with']['operation']
                     && './.changelog-runtime/.github/actions/github-auth' === $authentication['uses']
                     && '${{ fromJSON(toJSON(job)).workflow_sha }}' === $runtime['with']['ref']
                     && false === $runtime['with']['persist-credentials']
@@ -1029,6 +1031,17 @@ try {
                 && !is_file($directory . '/unexpected-action-input'),
             'Every composite argument must preserve its literal bytes, token and boundaries without executing input.',
         );
+        if ('dependabot' === $actionName) {
+            workflowGuard($execute['run'], $directory, ['FF_INPUT_BOT' => 'dependabot[bot]'] + $environment, 0);
+            verifyWorkflow(
+                array_values(
+                    array_filter($expected, static fn(string $argument): bool => !str_starts_with($argument, '--bot=')),
+                )
+                    === explode("\0", rtrim(file_get_contents($capture), "\0")),
+                'The default Dependabot route must retain compatibility with the previous compiled runtime.',
+            );
+            ++$assertions;
+        }
         foreach ($action['outputs'] as $name => $output) {
             verifyWorkflow(
                 '${{ steps.run.outputs.' . $name . ' }}' === $output['value'],
@@ -1219,6 +1232,10 @@ try {
     foreach ([
         'bot-opened' => [[], ['dependabot', 'feedback']],
         'bot-synchronized' => [['github' => ['event' => ['action' => 'synchronize']]], ['dependabot', 'feedback']],
+        'renovate-opened' => [['github' => ['event' => ['pull_request' => ['user' => ['login' => 'renovate[bot]']]]]], [
+            'dependabot',
+            'feedback',
+        ]],
         'bot-reopened' => [['github' => ['event' => ['action' => 'reopened']]], ['dependabot', 'feedback']],
         'human-pr' => [['github' => ['event' => ['pull_request' => ['user' => ['login' => 'contributor']]]]], [
             'feedback',
@@ -1500,6 +1517,10 @@ try {
         [[...$appCredentials, 'FF_AUTH_OPERATION' => 'dependabot', 'FF_AUTH_EVENT' => 'pull_request_target', 'FF_AUTH_AUTHOR' => 'human'], 1, false],
         [[...$appCredentials, 'FF_AUTH_OPERATION' => 'dependabot', 'FF_AUTH_EVENT' => 'pull_request_target', 'FF_AUTH_HEAD_REPOSITORY' => 'fork/consumer'], 1, false],
         [[...$appCredentials, 'FF_AUTH_OPERATION' => 'dependabot', 'FF_AUTH_EVENT' => 'workflow_dispatch'], 0, true],
+        [[...$appCredentials, 'FF_AUTH_OPERATION' => 'renovate', 'FF_AUTH_EVENT' => 'pull_request_target', 'FF_AUTH_AUTHOR' => 'renovate[bot]'], 0, true],
+        [[...$appCredentials, 'FF_AUTH_OPERATION' => 'renovate', 'FF_AUTH_EVENT' => 'pull_request_target', 'FF_AUTH_AUTHOR' => 'human'], 1, false],
+        [[...$appCredentials, 'FF_AUTH_OPERATION' => 'renovate', 'FF_AUTH_EVENT' => 'pull_request_target', 'FF_AUTH_AUTHOR' => 'renovate[bot]', 'FF_AUTH_READ_ALERTS' => 'true'], 1, false],
+        [[...$appCredentials, 'FF_AUTH_OPERATION' => 'renovate', 'FF_AUTH_EVENT' => 'workflow_dispatch'], 1, false],
         [[...$appCredentials, 'FF_AUTH_OPERATION' => 'dependabot', 'FF_AUTH_EVENT' => 'workflow_dispatch',
             'FF_AUTH_BRANCH' => 'feature', 'FF_AUTH_REF' => 'refs/heads/feature'], 1, false],
         [[...$appCredentials, 'FF_AUTH_OPERATION' => 'dependabot', 'FF_AUTH_EVENT' => 'workflow_dispatch',
@@ -1583,7 +1604,7 @@ try {
     $dependabotAuth = workflowStep($dependabotWorkflow['jobs']['changelog'], 'Authenticate Trusted GitHub Operations');
     verifyWorkflow(
         '[]' === $dependabotWorkflow['on']['workflow_call']['inputs']['security-alert-numbers']['default']
-            && '${{ inputs.security-alert-numbers != \'\' && inputs.security-alert-numbers != \'[]\' }}'
+            && '${{ github.event.pull_request.user.login != \'renovate[bot]\' && inputs.security-alert-numbers != \'\' && inputs.security-alert-numbers != \'[]\' }}'
                 === $dependabotAuth['with']['read-dependabot-alerts']
             && ! isset($lifecycle['jobs']['dependabot']['with']['security-alert-numbers']),
         'The facade must retain no alert grant; the individual workflow opts in only for explicit alert metadata.',

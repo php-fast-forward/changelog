@@ -130,6 +130,29 @@ final class DependabotInputFactoryTest extends TestCase
         );
     }
 
+    /** Renovate does not supply Dependabot metadata; policy and ecosystem selection belong to Renovate. */
+    #[Test]
+    #[TestWith(['renovate[bot]', [], '', '', [], true])]
+    #[TestWith(['renovate[bot]', ['owner/package'], '', '', [], false])]
+    #[TestWith(['renovate[bot]', [], 'composer', '', [], false])]
+    #[TestWith(['renovate[bot]', [], '', 'direct:development', [], false])]
+    #[TestWith(['renovate[bot]', [], '', '', [9], false])]
+    #[TestWith(['foreign[bot]', [], '', '', [], false])]
+    public function verifiesTheDependencyBotContract(
+        string $bot,
+        array $names,
+        string $ecosystem,
+        string $type,
+        array $alerts,
+        bool $valid,
+    ): void {
+        if (! $valid) {
+            $this->expectException(RuntimeException::class);
+        }
+        $input = $this->factory()->create(7, str_repeat('a', 40), $names, $type, $ecosystem, $alerts, bot: $bot);
+        self::assertSame($bot, $input->bot);
+    }
+
     private function factory(): DependabotInputFactory
     {
         return new DependabotInputFactory();

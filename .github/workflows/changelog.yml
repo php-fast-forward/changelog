@@ -171,11 +171,11 @@ jobs:
       maintenance-label: ${{ inputs.maintenance-label }}
 
   dependabot:
-    name: Author Dependabot Fragment
+    name: Author Dependency Fragment
     if: >-
       (github.event_name == 'pull_request_target' && github.event.action != 'closed' &&
       github.base_ref == (inputs.base-branch || github.event.repository.default_branch) &&
-      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      (github.event.pull_request.user.login == 'dependabot[bot]' || github.event.pull_request.user.login == 'renovate[bot]') &&
       github.event.pull_request.head.repo.full_name == github.repository) ||
       (github.event_name == 'workflow_dispatch' && !inputs.dry-run &&
        (inputs.dependabot-pull-request != 0 || inputs.dependabot-head-sha != ''))

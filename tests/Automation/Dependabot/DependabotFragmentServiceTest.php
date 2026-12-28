@@ -87,6 +87,90 @@ final class DependabotFragmentServiceTest extends TestCase
         );
     }
 
+    /** The official Renovate route shares create-only rendering and keeps its own deterministic identity. */
+    #[Test]
+    #[TestWith(['created'])]
+    #[TestWith(['unchanged'])]
+    #[TestWith(['manual'])]
+    #[TestWith(['race'])]
+    #[TestWith(['fork'])]
+    #[TestWith(['identity'])]
+    public function renovateRetainsCreateOnlyAndSnapshotGuarantees(string $case): void
+    {
+        $input = new DependabotInput(7, str_repeat(
+            'a',
+            40,
+        ), [], '', '', includeDev: false, includeActions: false, bot: 'renovate[bot]');
+        $pr = $this->pr('renovate[bot]', 'Bot', 'renovate/dependencies');
+        $fresh = $pr;
+        if ('race' === $case) {
+            $fresh['head']['sha'] = str_repeat('d', 40);
+        }
+        if ('fork' === $case) {
+            $pr['head']['repo']['id'] = 999;
+        }
+        $canonical = str_replace([
+            'dependabot[bot]', 'Update dependencies: `package/name`.'],
+            ['renovate[bot]', 'Update dependencies with Renovate.'],
+            self::LEGACY_FRAGMENT,
+        );
+        $existing = match ($case) {
+            'unchanged' => $this->file($canonical),
+            'manual' => $this->file('Manual note that must remain unchanged.'),
+            default => null,
+        };
+        $result = $this->service(
+            $input,
+            existing: $existing,
+            prs: [$pr, $fresh],
+            account: $this->account('renovate[bot]', 'Bot', 'identity' === $case ? 999 : 101),
+        )->synchronize(
+            $this->options(),
+            $input,
+        );
+        self::assertSame(match ($case) {
+            'manual', 'fork', 'identity' => 'refused',
+            'race' => 'conflict',
+            default => $case,
+        }, $result->status);
+        self::assertSame('.changelog/renovate-7.md', $result->path);
+        self::assertCount('created' === $case ? 1 : 0, $this->writes());
+        if ('created' === $case) {
+            self::assertSame('renovate[bot]', $this->changes[4]);
+            self::assertSame(VersionImpact::Patch, $this->changes[6]);
+            self::assertSame($canonical, base64_decode($this->writes()[0][2]['content'], true));
+        }
+    }
+
+    /** Renovate owns update policy for every manager; Changelog records its verified title without parsing package files. */
+    #[Test]
+    #[TestWith(['chore(deps): update npm dependency lodash to v4.17.24'])]
+    #[TestWith(['chore(deps): update composer dependency symfony/console to v7.4.3'])]
+    #[TestWith(['chore(deps): update docker image nginx to v1.30'])]
+    #[TestWith(['chore(deps): update GitHub Action actions/checkout to v7'])]
+    #[TestWith(['chore(deps): update custom datasource and generated files'])]
+    public function renovateUsesTheVerifiedTitleForAnyUpdate(string $title): void
+    {
+        $input = new DependabotInput(7, str_repeat('a', 40), [], '', '', bot: 'renovate[bot]');
+        $pr = $this->pr('renovate[bot]', 'Bot', 'renovate/any-manager');
+        $pr['title'] = $title;
+        $pr['body'] = 'security major foreign/package';
+        $pr['labels'] = [['name' => 'security']];
+        $result = $this->service(
+            $input,
+            prs: [$pr, $pr],
+            account: $this->account('renovate[bot]', 'Bot', 101),
+        )->synchronize(
+            $this->options(),
+            $input,
+        );
+        self::assertSame('created', $result->status);
+        self::assertSame($title, $this->changes[5]);
+        self::assertSame(Category::Changed, $this->changes[1]);
+        self::assertSame(VersionImpact::Patch, $this->changes[6]);
+        self::assertCount(5, $this->calls);
+    }
+
     #[Test]
     public function identicalExistingContentIsIdempotentWithoutAnotherCommit(): void
     {
@@ -734,7 +818,7 @@ final class DependabotFragmentServiceTest extends TestCase
                 $value = $write;
             } elseif ('/repos/owner/project/pulls/7' === $path) {
                 $value = array_shift($prs);
-            } elseif ('/users/dependabot%5Bbot%5D' === $path) {
+            } elseif (str_starts_with($path, '/users/')) {
                 $value = $account;
             } elseif (str_contains($path, '/dependabot/alerts/')) {
                 $value = $alert;
@@ -775,6 +859,7 @@ final class DependabotFragmentServiceTest extends TestCase
             $input->securityAlertNumbers,
             $input->includeDev,
             $input->includeActions,
+            $input->bot,
         );
         if ($inputFailure) {
             $validation->willThrowException(new RuntimeException('super-secret'));

@@ -67,6 +67,7 @@ final readonly class AutomationRunner implements AutomationRunnerInterface
             'security-alert-numbers',
             'include-dev',
             'include-actions',
+            'bot',
         ],
         'version' => [
             'base-branch',
@@ -306,15 +307,17 @@ final readonly class AutomationRunner implements AutomationRunnerInterface
         if (! is_array($alerts) || ! array_is_list($alerts)) {
             throw new InvalidArgumentException('security-alert-numbers must be a JSON array of alert numbers.');
         }
+        $names = $this->text($inputs, 'dependency-names');
         $input = $this->dependabotInputs->create(
             $this->number($inputs, 'pull-request'),
             $this->text($inputs, 'expected-head-sha'),
-            array_map(trim(...), explode(',', $this->text($inputs, 'dependency-names'))),
+            '' === $names ? [] : array_map(trim(...), explode(',', $names)),
             $this->text($inputs, 'dependency-type'),
             $this->text($inputs, 'ecosystem'),
             $alerts,
             $this->boolean($inputs, 'include-dev', true),
             $this->boolean($inputs, 'include-actions', true),
+            $this->text($inputs, 'bot', 'dependabot[bot]'),
         );
         $result = $this->dependabot->synchronize($options, $input);
         $this->assertStatus($result->status, $result->diagnostics);

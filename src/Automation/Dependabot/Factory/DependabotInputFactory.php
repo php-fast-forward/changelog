@@ -29,14 +29,15 @@ final readonly class DependabotInputFactory implements DependabotInputFactoryInt
      *
      * @param  int              $pullRequest          Positive pull-request number associated with the approved automation snapshot.
      * @param  string           $expectedHeadSha      Complete Dependabot PR head bound to the verified metadata snapshot.
-     * @param  list<string>     $packageNames         Explicit updated package identifiers collected from verified Dependabot
+     * @param  list<string>     $packageNames         Explicit updated package identifiers (empty for Renovate) collected from verified Dependabot
      *                                                metadata.
-     * @param  string           $dependencyType       Verified production, development or indirect dependency scope.
-     * @param  string           $ecosystem            Verified dependency ecosystem, with upstream aliases normalized by the factory.
+     * @param  string           $dependencyType       Verified Dependabot scope; empty for Renovate.
+     * @param  string           $ecosystem            Verified Dependabot ecosystem; empty for Renovate.
      * @param  list<int>        $securityAlertNumbers Positive PR-associated alert numbers that require current matching
      *                                                security evidence.
      * @param  bool             $includeDev           Whether direct development dependency updates may generate a fragment.
      * @param  bool             $includeActions       Whether GitHub Actions dependency updates may generate a fragment.
+     * @param  string           $bot                  Canonical verified dependency Bot login; defaults to Dependabot for compatibility.
      * @return DependabotInput  Validated deterministic dependency metadata with deduplicated sorted packages and alerts.
      * @throws RuntimeException When trusted package, scope, ecosystem, PR/head or alert metadata is unsafe or
      *                          unsupported.
@@ -50,6 +51,7 @@ final readonly class DependabotInputFactory implements DependabotInputFactoryInt
         array $securityAlertNumbers = [],
         bool $includeDev = true,
         bool $includeActions = true,
+        string $bot = 'dependabot[bot]',
     ): DependabotInput {
         $ecosystem = match ($ecosystem) {
             'github_actions' => 'github-actions',
@@ -57,12 +59,16 @@ final readonly class DependabotInputFactory implements DependabotInputFactoryInt
             default => $ecosystem,
         };
 
-        if ($pullRequest < 1 || ! GitHubEvidence::sha($expectedHeadSha) || [] === $packageNames
-            || ! in_array($dependencyType, ['direct:production', 'direct:development', 'indirect'], true)
-            || 1 !== preg_match('/\A[a-z][a-z0-9-]*\z/', $ecosystem)
+        $renovate = 'renovate[bot]' === $bot;
+        if (! in_array($bot, ['dependabot[bot]', 'renovate[bot]'], true)
+            || $pullRequest < 1 || ! GitHubEvidence::sha($expectedHeadSha)
+            || ($renovate && ([] !== $packageNames || '' !== $dependencyType || '' !== $ecosystem || [] !== $securityAlertNumbers))
+            || (! $renovate && ([] === $packageNames
+                || ! in_array($dependencyType, ['direct:production', 'direct:development', 'indirect'], true)
+                || 1 !== preg_match('/\A[a-z][a-z0-9-]*\z/', $ecosystem)))
         ) {
             throw new RuntimeException(
-                'Dependabot metadata requires a positive PR, full head SHA and supported dependency scope/ecosystem.',
+                'Dependency fragments require a verified Bot, positive PR, full head SHA and Bot-specific metadata.',
             );
         }
 
@@ -97,6 +103,7 @@ final readonly class DependabotInputFactory implements DependabotInputFactoryInt
             $securityAlertNumbers,
             $includeDev,
             $includeActions,
+            $bot,
         );
     }
 }

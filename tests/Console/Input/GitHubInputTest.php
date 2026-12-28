@@ -34,6 +34,7 @@ final class GitHubInputTest extends TestCase
         $input->securityAlertNumbers = '[7, 9]';
         $input->includeDev = 'false';
         $input->includeActions = 'true';
+        $input->bot = 'renovate[bot]';
         $input->release->resolvePullRequests = 'true';
         $values = $input->values();
         self::assertSame('/consumer', $values['working-directory']);
@@ -44,6 +45,7 @@ final class GitHubInputTest extends TestCase
         self::assertSame('[7, 9]', $values['security-alert-numbers']);
         self::assertSame('false', $values['include-dev']);
         self::assertSame('true', $values['include-actions']);
+        self::assertSame('renovate[bot]', $values['bot']);
         self::assertSame('true', $values['resolve-pull-requests']);
         self::assertArrayNotHasKey('target-sha', $values);
     }

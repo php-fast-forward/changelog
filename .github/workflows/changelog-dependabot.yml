@@ -1,5 +1,5 @@
 # The caller MUST pin this reusable workflow to a reviewed full commit SHA.
-name: "Reusable: Dependabot Changelog"
+name: "Reusable: Dependency Changelog"
 
 on:
   workflow_call:
@@ -132,7 +132,7 @@ permissions: {}
 
 jobs:
   changelog:
-    name: Create Dependabot Fragment
+    name: Create Dependency Fragment
     runs-on: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-latest"]' || inputs.runs-on) }}
     timeout-minutes: 15
     permissions:
@@ -194,7 +194,7 @@ jobs:
               exit 1
             fi
           elif [[ "$FF_EVENT_NAME" != pull_request_target \
-              || "$FF_EVENT_AUTHOR" != "dependabot[bot]" \
+              || ( "$FF_EVENT_AUTHOR" != "dependabot[bot]" && "$FF_EVENT_AUTHOR" != "renovate[bot]" ) \
               || "$FF_PR_NUMBER" != "$FF_EVENT_PR" \
               || "$FF_HEAD_SHA" != "$FF_EVENT_HEAD" \
           ]]; then
@@ -243,9 +243,9 @@ jobs:
           token: ${{ secrets.token }}
           fallback-token: ${{ github.token }}
           repository: ${{ inputs.repository || github.repository }}
-          operation: dependabot
+          operation: ${{ github.event.pull_request.user.login == 'renovate[bot]' && 'renovate' || 'dependabot' }}
           base-branch: ${{ inputs.dispatch-base-branch }}
-          read-dependabot-alerts: ${{ inputs.security-alert-numbers != '' && inputs.security-alert-numbers != '[]' }}
+          read-dependabot-alerts: ${{ github.event.pull_request.user.login != 'renovate[bot]' && inputs.security-alert-numbers != '' && inputs.security-alert-numbers != '[]' }}
 
       - name: Select Consumer Checkout
         id: scope
@@ -274,7 +274,7 @@ jobs:
           persist-credentials: false
 
       - name: Collect Verified Dependabot Metadata
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name != 'workflow_dispatch' && github.event.pull_request.user.login == 'dependabot[bot]'
         id: metadata
         uses: dependabot/fetch-metadata@v3.1.0
         with:
@@ -282,7 +282,7 @@ jobs:
           skip-verification: 'false'
           skip-commit-verification: 'false'
 
-      - name: Run The Shared Dependabot Action
+      - name: Run The Shared Dependency Action
         id: operation
         uses: ./.changelog-runtime/.github/actions/dependabot
         with:
@@ -297,6 +297,7 @@ jobs:
           source: ${{ inputs.source }}
           token: ${{ steps.auth.outputs.token }}
           pull-request: ${{ inputs.pull-request }}
+          bot: ${{ github.event.pull_request.user.login == 'renovate[bot]' && 'renovate[bot]' || 'dependabot[bot]' }}
           expected-head-sha: ${{ inputs.head-sha }}
           security-alert-numbers: ${{ inputs.security-alert-numbers }}
           include-dev: ${{ inputs.include-dev }}
