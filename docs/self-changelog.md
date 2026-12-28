@@ -53,10 +53,9 @@ with `publish: false`; see [the lifecycle](reusable-lifecycle.md).
 Lifecycle write jobs use `secrets.CHANGELOG_TOKEN` when configured, otherwise
 `github.token`. `vars.CHANGELOG_AUTOMATION_ACTOR` selects the exact Bot login
 (default `github-actions[bot]`). Repository policy must permit PR creation and
-that token's job permissions. The prepared publication-only App route uses `publish-app-client-id` and
-`publish-environment`; the environment and valid secret are provisioned. Its
-workflow takes effect after approved integration. It keeps the managed-PR author unchanged. For automatically
-triggered downstream CI, see
+that token's job permissions. When `RELEASE_CHANNEL_PUBLICATION_ENABLED` is
+`true`, the caller sets `publish-app-client-id` and `publish-environment` for
+publication only. The managed PR keeps its original author. For downstream CI, see
 [GitHub App authentication](github-app.md).
 
 Dependabot descriptions preserve the live PR title, its supplied versions and
@@ -112,9 +111,43 @@ checks do not prove a future workflow execution or publication; provider and
 caller deployment remain separate.
 No PHP updater, checkout or manual arbitrary-SHA dispatch remains.
 
-### Configuration applied; workflow deployment remains separate
+### Before merging a version PR
 
-The prepared caller selects App **5513989**, client ID
+Wait for **Compiled CLI Matches Qualified Source** on the current PR head.
+The similarly named `qualify-version` job runs on the source branch. It prepares
+an artifact for the signed refresh and can finish after the PR first appears.
+Inspect the final run and confirm **Require Exact Final Head Parity** succeeded.
+If the head changes, check the new commit. If refresh fails, inspect the open
+PR, its base and the failed step before considering recovery. Never merge an
+intermediate commit to restart the process.
+
+### Repository protections
+
+The [repository rulesets](https://github.com/php-fast-forward/changelog/settings/rules)
+apply together. A bypass covers the entire ruleset that grants it. Keeping
+integrity rules separate lets the release App publish without allowing it to
+rewrite a concrete release. Verify the live settings before administrative work.
+
+| Target | Effective restriction | Exception |
+| --- | --- | --- |
+| Branch `main` | PR, resolved review threads and the required GitHub Actions check above. Deletion and force pushes blocked. | None |
+| Branches `v0`, `v1` | Creation and updates restricted. Deletion and force pushes blocked. | App 5513989 may create or fast-forward |
+| Tags `v0`, `v1` | Creation, updates and deletion blocked to reserve the branch names | None |
+| Tags `v*.*.*` | Creation restricted. Updates and deletion blocked. | App 5513989 may create |
+| Tag `latest` | Creation and updates restricted. Deletion blocked. | App 5513989 may create or update |
+
+For other repositories, resolve the selected Changelog ref and inspect
+`on.workflow_call` in `.github/workflows/changelog.yml` at that commit.
+Verify the publication inputs and secret bindings before enabling the App.
+A moving channel can point to a different implementation on the next run.
+
+### Configuration recorded on 2026-10-29
+
+The following provisioning record describes the original rollout. Its IDs
+and payloads are historical evidence. Use the table above for the consolidated
+rules and verify current settings separately.
+
+The caller selected App **5513989**, client ID
 `Iv23liHqRng02H747IYa`, only for publication when repository variable
 **`RELEASE_CHANNEL_PUBLICATION_ENABLED`** is exactly **`true`**. The channel job
 requires the same opt-in before accessing its environment. Until that opt-in,
@@ -180,19 +213,11 @@ Applied payloads, read back and verified on **2026-10-29**:
 [{"name":"Dedicated major branch writer","target":"branch","enforcement":"active","conditions":{"ref_name":{"include":["refs/heads/v0","refs/heads/v1"],"exclude":[]}},"rules":[{"type":"creation"},{"type":"update"}],"bypass_actors":[{"actor_id":5513989,"actor_type":"Integration","bypass_mode":"always"}]},{"name":"Major branch integrity","target":"branch","enforcement":"active","conditions":{"ref_name":{"include":["refs/heads/v0","refs/heads/v1"],"exclude":[]}},"rules":[{"type":"deletion"},{"type":"non_fast_forward"}],"bypass_actors":[]},{"name":"Dedicated latest tag writer","target":"tag","enforcement":"active","conditions":{"ref_name":{"include":["refs/tags/latest"],"exclude":[]}},"rules":[{"type":"creation"},{"type":"update"}],"bypass_actors":[{"actor_id":5513989,"actor_type":"Integration","bypass_mode":"always"}]},{"name":"Latest tag deletion protection","target":"tag","enforcement":"active","conditions":{"ref_name":{"include":["refs/tags/latest"],"exclude":[]}},"rules":[{"type":"deletion"}],"bypass_actors":[]},{"name":"Reserved numeric channel tags","target":"tag","enforcement":"active","conditions":{"ref_name":{"include":["refs/tags/v0","refs/tags/v1"],"exclude":[]}},"rules":[{"type":"creation"},{"type":"update"},{"type":"deletion"}],"bypass_actors":[]},{"name":"Concrete release publisher","target":"tag","enforcement":"active","conditions":{"ref_name":{"include":["refs/tags/v*.*.*"],"exclude":[]}},"rules":[{"type":"creation"}],"bypass_actors":[{"actor_id":5513989,"actor_type":"Integration","bypass_mode":"always"}]},{"name":"Concrete release immutability","target":"tag","enforcement":"active","conditions":{"ref_name":{"include":["refs/tags/v*.*.*"],"exclude":[]}},"rules":[{"type":"update"},{"type":"deletion"}],"bypass_actors":[]}]
 ```
 
-There is no branch-to-tag migration: keep the existing `v0` branch at its freshly
-verified current SHA. Reserve homonymous numeric tags so they cannot shadow the
-branches. Future approved normal publication creates `v1`/`latest` as needed;
-preparing or testing this patch does not authorize moving any of these refs.
-Consumer Code Standards must first adopt a verified Changelog release containing
-the new optional publication-only API; the current published `@v0` does not have
-those inputs. Its installation is already covered by the organization-wide
-selection. Its environment and valid secret were provisioned under the user's
-2026-10-29 authorization. The local key was authenticated read-only as App 5513989
-before upload; secret values were never printed. Readback verifies secret
-metadata, not decryption or a live publication. The prior candidate revision
-expects an invalid environment secret name; the separately reviewed caller must
-adopt the corrected provider binding before the next publication.
+The organization-wide installation covered Code Standards. Its environment
+and secret were provisioned under the same authorization. The key was checked
+against App 5513989 before upload. Reading back secret metadata did not test
+decryption or publication. The initial caller required a provider revision
+with the corrected environment secret name.
 
 ### Remaining limits and recovery
 
