@@ -105,8 +105,36 @@ paths, other history sources and generated outputs retain full checkouts.
 After preparation, feedback can use the limited paths for the exact open
 Bot PR in the same repository when it updates an existing changelog and
 only removes consumed fragment paths. The signed transaction still has
-to pass validation. Direct PR events for managed heads and publication
-keep full checkouts.
+to pass validation. Direct PR events for managed heads keep full checkouts.
+
+Publication uses the same eligibility rules as version preparation. It
+checks out the exact merge commit and retains historical blobs below
+512 KiB because it also reads the changelog before consolidation. It
+checks both changelog and fragment history offline across all fetched
+refs. Missing evidence selects a separate full checkout of that same
+merge commit. Signed head, complete tree, ancestry and origin checks
+still run before publication. Generated outputs, including a PHAR, and
+custom paths or templates always use a full checkout.
+
+GitHub sets the job deadline before checkout selection. The usual limit
+is 15 minutes. A candidate for filtered checkout gets up to 30 minutes,
+including at most 14 minutes for the filtered fetch and one minute for
+the offline history check. This preserves the original 15-minute budget
+for the other steps, including a full checkout if history is missing.
+GitHub compares input strings case-insensitively for the deadline. The
+Bash selector still requires exact matches, and a full checkout always
+has a 15-minute cap.
+
+Only the filtered checkout and the offline history check can fail or
+time out and still allow recovery. GitHub reports a step timeout and
+a checkout transport error as failures. Both select one full checkout
+in a separate directory with the same token and merge SHA. A partial
+output from a failed step cannot select the filtered directory. Both
+steps must succeed and the history check must report complete evidence.
+The job verifies the filtered target after a successful fetch and the
+selected checkout's HEAD immediately before publication. Cancellation,
+failed authentication, a target mismatch or a failed full checkout
+stops publication.
 
 ### Lifecycle inputs
 

@@ -168,7 +168,15 @@ jobs:
   changelog:
     name: Publish Changelog
     runs-on: ${{ fromJSON(inputs.runs-on) }}
-    timeout-minutes: 15
+    # GitHub sets the job deadline before the case-sensitive Bash selector runs.
+    # Reserve the original 15 minutes plus 14 for the filtered fetch and 1 for its history check.
+    timeout-minutes: >-
+      ${{ inputs.source == 'tags' && inputs.base-ref == 'HEAD'
+      && inputs.template == 'keep-a-changelog' && inputs.generated-files == '[]'
+      && inputs.working-directory == '.' && inputs.fragment-directory == '.changelog'
+      && inputs.changelog-file == 'CHANGELOG.md'
+      && (inputs.repository || github.repository) == github.repository
+      && 30 || 15 }}
     environment: ${{ inputs.environment }}
     permissions:
       contents: write
@@ -187,6 +195,7 @@ jobs:
       # Dynamic typing preserves new official job.workflow_* fields in older actionlint schemas.
 
       - name: Validate The Trusted Workflow And Consumer Path
+        id: scope
         shell: bash
         env:
           FF_RUNTIME_REPOSITORY: ${{ fromJSON(toJSON(job)).workflow_repository }}
@@ -201,6 +210,14 @@ jobs:
           FF_TARGET_SHA: ${{ inputs.target-sha }}
           FF_HEAD_SHA: ${{ inputs.expected-head-sha }}
           FF_PR_NUMBER: ${{ inputs.pull-request }}
+          FF_REPOSITORY: ${{ inputs.repository || github.repository }}
+          FF_CALLER_REPOSITORY: ${{ github.repository }}
+          FF_FRAGMENT_DIRECTORY: ${{ inputs.fragment-directory }}
+          FF_CHANGELOG_FILE: ${{ inputs.changelog-file }}
+          FF_GENERATED_FILES: ${{ inputs.generated-files }}
+          FF_TEMPLATE: ${{ inputs.template }}
+          FF_BASE_REF: ${{ inputs.base-ref }}
+          FF_SOURCE: ${{ inputs.source }}
         run: |
           set -euo pipefail
 
@@ -225,12 +242,25 @@ jobs:
           if [[ "$FF_EVENT_NAME" != pull_request_target \
               || "$FF_EVENT_ACTION" != closed \
               || "$FF_EVENT_MERGED" != true \
+              || ! "$FF_TARGET_SHA" =~ ^[a-f0-9]{40}$ \
               || "$FF_PR_NUMBER" != "$FF_EVENT_PR" \
               || "$FF_HEAD_SHA" != "$FF_EVENT_HEAD" \
               || "$FF_TARGET_SHA" != "$FF_EVENT_TARGET" \
           ]]; then
             echo "::error::Publication requires the exact closed merged PR event, original head and merge target."
             exit 1
+          fi
+
+          # Choose fixed paths locally before authentication. Custom inputs keep a full checkout.
+          if [[ "$FF_REPOSITORY" == "$FF_CALLER_REPOSITORY" \
+              && "$FF_FRAGMENT_DIRECTORY" == '.changelog' \
+              && "$FF_CHANGELOG_FILE" == 'CHANGELOG.md' \
+              && "$FF_GENERATED_FILES" == '[]' \
+              && "$FF_TEMPLATE" == 'keep-a-changelog' \
+              && "$FF_BASE_REF" == 'HEAD' \
+              && "$FF_SOURCE" == 'tags' \
+          ]]; then
+            echo 'limited=true' >> "$GITHUB_OUTPUT"
           fi
 
       - name: Check Out The Called Workflow Runtime
@@ -256,21 +286,104 @@ jobs:
           # The publisher App may differ from the Bot that authored the version PR.
           # The publish operation below still verifies that original Bot ownership.
 
-      - name: Check Out Consumer Data
+      - name: Check Out Publication Inputs
+        id: limited
+        if: steps.scope.outputs.limited == 'true'
+        timeout-minutes: 14
+        continue-on-error: true
         uses: actions/checkout@v7.0.1
         with:
           repository: ${{ inputs.repository || github.repository }}
           ref: ${{ inputs.target-sha }}
           token: ${{ steps.auth.outputs.token }}
-          path: project
+          path: publish-inputs
+          fetch-depth: 0
+          # Publication also needs the changelog before consolidation.
+          filter: blob:limit=524288
+          sparse-checkout: |-
+            /.changelog
+            /CHANGELOG.md
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Verify Filtered Publication Target
+        if: steps.limited.outcome == 'success'
+        shell: bash
+        working-directory: publish-inputs
+        env:
+          FF_TARGET: ${{ inputs.target-sha }}
+          GIT_ALLOW_PROTOCOL: none
+          GIT_NO_LAZY_FETCH: '1'
+        run: |
+          set -euo pipefail
+          [[ -d .git && ! -L .git && "$(git rev-parse HEAD)" == "$FF_TARGET" ]]
+
+      - name: Verify Local Publication History
+        id: history
+        if: steps.limited.outcome == 'success'
+        timeout-minutes: 1
+        continue-on-error: true
+        shell: bash
+        working-directory: publish-inputs
+        env:
+          GIT_ALLOW_PROTOCOL: none
+          GIT_NO_LAZY_FETCH: '1'
+        run: |
+          set -euo pipefail
+          # The signed base and deleted notes can predate both the target and its first parent.
+          if git rev-list --objects --no-object-names --full-history --missing=print --all HEAD -- .changelog CHANGELOG.md |
+              awk '/^\?/ { missing = 1 } END { exit missing }'; then
+            echo 'complete=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check Out Complete Consumer Data
+        id: full
+        if: >-
+          success() && !cancelled() &&
+          (steps.limited.outcome != 'success' || steps.history.outcome != 'success' || steps.history.outputs.complete != 'true')
+        timeout-minutes: 15
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: ${{ inputs.repository || github.repository }}
+          ref: ${{ inputs.target-sha }}
+          token: ${{ steps.auth.outputs.token }}
+          # Keep complete checkouts separate from the partial clone on persistent runners.
+          path: publish-full
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify Publication Checkout
+        id: verified
+        shell: bash
+        env:
+          FF_LIMITED: ${{ steps.limited.outcome }}
+          FF_HISTORY: ${{ steps.history.outcome }}
+          FF_COMPLETE: ${{ steps.history.outputs.complete }}
+          FF_FULL: ${{ steps.full.outcome }}
+          FF_TARGET: ${{ inputs.target-sha }}
+          GIT_ALLOW_PROTOCOL: none
+          GIT_NO_LAZY_FETCH: '1'
+        run: |
+          set -euo pipefail
+          # A timed-out step can leave files or outputs. Only successful steps can select them.
+          if [[ "$FF_LIMITED" == success && "$FF_HISTORY" == success && "$FF_COMPLETE" == true ]]; then
+            [[ "$FF_FULL" == skipped ]]
+            checkout=publish-inputs
+          else
+            [[ "$FF_FULL" == success ]]
+            checkout=publish-full
+          fi
+          [[ ! -L "$checkout" && -d "$checkout/.git" && ! -L "$checkout/.git" ]]
+          [[ "$(git -C "$checkout" rev-parse HEAD)" == "$FF_TARGET" ]]
+          echo "checkout=$checkout" >> "$GITHUB_OUTPUT"
 
       - name: Run The Shared Publish Action
         id: operation
         uses: ./.changelog-runtime/.github/actions/publish
+        env:
+          GIT_NO_LAZY_FETCH: '1'
         with:
-          working-directory: project/${{ inputs.working-directory }}
+          working-directory: ${{ steps.verified.outputs.checkout }}/${{ inputs.working-directory }}
           fragment-directory: ${{ inputs.fragment-directory }}
           changelog-file: ${{ inputs.changelog-file }}
           locale: ${{ inputs.locale }}
