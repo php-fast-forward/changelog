@@ -148,10 +148,13 @@ depth limits. Server-supplied object URLs are never followed.
 
 A missing tag targets the approved SHA. A missing release uses that tag, the same
 approved SHA and exact central notes, with draft, prerelease and generated-notes
-flags disabled. Fresh reads confirm persisted state after each creation.
-A matching tag without its release is completed on retry. Uncertain responses
-are reconciled by authoritative reads; absent or conflicting results fail with
-a recoverable diagnostic. Repeating a complete publication returns unchanged.
+flags disabled. Each creation is attempted once. Even if the response is lost,
+the CLI immediately reads the exact tag or release. If the object is missing,
+the CLI waits one second before a second read and two more seconds before a
+third read if still missing. A conflicting object stops publication immediately.
+Read errors follow the existing GitHub client policy. If all three reads miss,
+verify remote state before retrying the same approved SHA. A matching tag without
+its release is completed on retry. Repeating a complete publication returns unchanged.
 
 Dry-run performs proof and remote reads without mutations. Contextual evidence
 uses fixed GraphQL queries sent by POST; no GraphQL mutation, tag or Release

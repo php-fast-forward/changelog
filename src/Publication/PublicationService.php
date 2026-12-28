@@ -16,6 +16,7 @@ declare(strict_types=1);
 
 namespace FastForward\Changelog\Publication;
 
+use Closure;
 use FastForward\Changelog\Automation\Policy\GitHubEvidence;
 use FastForward\Changelog\Automation\Policy\PullRequestPolicyInterface;
 use FastForward\Changelog\GitHub\GitHubClientInterface;
@@ -37,11 +38,14 @@ final readonly class PublicationService implements MergedPublicationServiceInter
      * @param GitHubClientInterface                 $github   Authenticated, replaceable GitHub API boundary for scoped reads and writes.
      * @param ?PullRequestPolicyInterface           $policy   Optional signed-head ownership verifier; merged-PR publication is
      *                                                        refused when this capability is absent.
+     * @param null|Closure(int):mixed               $wait     Wait in seconds between missing confirmation reads, or read
+     *                                                        immediately when no wait boundary is supplied.
      */
     public function __construct(
         private PublicationEvidenceValidatorInterface $evidence,
         private GitHubClientInterface $github,
         private ?PullRequestPolicyInterface $policy = null,
+        private ?Closure $wait = null,
     ) {}
 
     /**
@@ -295,7 +299,7 @@ GRAPHQL,
     private function createTag(PublicationEvidence $evidence, string $root, string $tag): void
     {
         $error = $this->create($root . '/git/refs', ['ref' => 'refs/tags/' . $tag, 'sha' => $evidence->sha]);
-        $sha = $this->tagSha($root, $tag);
+        $sha = $this->confirmCreated(fn(): ?string => $this->tagSha($root, $tag));
 
         if ($sha !== $evidence->sha) {
             throw new RuntimeException(
@@ -323,7 +327,9 @@ GRAPHQL,
         }
         $error = $this->create($root . '/releases', ['tag_name' => $tag, 'target_commitish' => $evidence->sha,
             'name' => $tag, 'body' => $evidence->notes, 'draft' => false, 'prerelease' => false, 'generate_release_notes' => false]);
-        $release = $this->github->request('GET', $root . '/releases/tags/' . rawurlencode($tag));
+        $release = $this->confirmCreated(
+            fn(): ?array => $this->github->request('GET', $root . '/releases/tags/' . rawurlencode($tag)),
+        );
 
         if (null === $release) {
             throw new RuntimeException(
@@ -333,6 +339,25 @@ GRAPHQL,
         }
 
         return $release;
+    }
+
+    /**
+     * Repeats only absent reads after one creation attempt. The first present value must face exact validation.
+     *
+     * @template T of array|string
+     * @param  Closure():(T|null) $read Read-only lookup of the exact tag target or release.
+     * @return T|null             First observed value, or null after three missing reads.
+     * @throws RuntimeException   When the lookup fails or the tag evidence is malformed.
+     */
+    private function confirmCreated(Closure $read): array|string|null
+    {
+        $value = $read();
+        for ($seconds = 1; null === $value && $seconds <= 2; ++$seconds) {
+            $this->wait?->__invoke($seconds);
+            $value = $read();
+        }
+
+        return $value;
     }
 
     /**
