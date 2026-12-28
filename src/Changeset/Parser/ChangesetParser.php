@@ -20,6 +20,7 @@ use FastForward\Changelog\Changeset\Category;
 use FastForward\Changelog\Changeset\Changeset;
 use FastForward\Changelog\Changeset\ChangesetParseResult;
 use FastForward\Changelog\Markdown\BlockStructure;
+use FastForward\Changelog\Markdown\SourceDocument;
 use FastForward\Changelog\Version\VersionImpact;
 
 /**
@@ -278,15 +279,16 @@ final readonly class ChangesetParser implements ChangesetParserInterface
             $errors[] = 'Fragment body must contain non-comment Markdown text.';
         }
 
-        if (BlockStructure::hasUnclosedFence($description)) {
+        $presentation = SourceDocument::analyze(BlockStructure::wrapDescription($description));
+        if ($presentation->hasUnclosedFence()) {
             $errors[] = 'Fragment code fences must close before the end of their rendered release entry.';
         }
 
-        if ('' !== $visibleBody && BlockStructure::hasUnclosedComment($description)) {
+        if ('' !== $visibleBody && $presentation->hasUnclosedComment()) {
             $errors[] = 'Fragment HTML comments must close before the end of their rendered release entry.';
         }
 
-        if ('' !== $visibleBody && BlockStructure::hasUncontainedHtmlTail($description)) {
+        if ('' !== $visibleBody && $presentation->hidesAppendedLine(BlockStructure::RELEASE_BOUNDARY)) {
             $errors[] = 'Fragment HTML blocks must not hide following release headings.';
         }
 

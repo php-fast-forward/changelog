@@ -189,6 +189,18 @@ final class ChangesetParserTest extends TestCase
         self::assertSame($body, $result->changeset->description);
     }
 
+    /** Independent Markdown failures must retain their diagnostic order. */
+    public function testReportsAllPresentationErrorsInOrder(): void
+    {
+        $result = (new ChangesetParser())->parse('entry.md', "---\ncategory: fixed\n---\n- Item\n\n> ```\n\n<!-- open");
+
+        self::assertSame([
+            'Fragment code fences must close before the end of their rendered release entry.',
+            'Fragment HTML comments must close before the end of their rendered release entry.',
+            'Fragment HTML blocks must not hide following release headings.',
+        ], $result->errors);
+    }
+
     /** A root HTML tail cannot conceal older release headings when an authored list is consolidated. */
     public function testRejectsAnUncontainedHtmlTail(): void
     {

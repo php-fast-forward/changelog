@@ -54,18 +54,20 @@ final readonly class ReleaseNotesRenderer implements ReleaseNotesRendererInterfa
                 }
                 $references = $this->references($change, $repository);
 
-                if (BlockStructure::hasUncontainedHtmlTail($change->description)) {
+                $body = BlockStructure::wrapDescription($change->description);
+                $presentation = SourceDocument::analyze($body);
+
+                if ($presentation->hidesAppendedLine(BlockStructure::RELEASE_BOUNDARY)) {
                     throw new InvalidArgumentException(
                         'An unfinished HTML block would hide following release headings.',
                     );
                 }
 
-                if ('' !== $references && BlockStructure::hasUnclosedFence($change->description)) {
+                if ('' !== $references && $presentation->hasUnclosedFence()) {
                     throw new InvalidArgumentException(
                         'A fragment code fence needs an explicit closing delimiter before delivery references can be added.',
                     );
                 }
-                $body = BlockStructure::wrapDescription($change->description);
                 $list = BlockStructure::listItem(explode("\n", $change->description, 2)[0]);
                 $multiline = str_contains($change->description, "\n");
                 $boundary = [] !== $entries && ($previousOrdered || $previousMultiline || ($list['ordered'] ?? false))
@@ -73,14 +75,12 @@ final readonly class ReleaseNotesRenderer implements ReleaseNotesRendererInterfa
                 $previousMultiline = $multiline;
 
                 if (null !== $list) {
-                    $entry = $this->authoredList($body, $references);
+                    $entry = $this->authoredList($body, $references, $presentation);
                     $entries[] = $boundary . $entry;
                     $previousOrdered = $list['ordered'];
 
                     continue;
                 }
-                $presentation = SourceDocument::analyze($body);
-
                 if ('' !== $references && $presentation->hidesAppendedLine('  Fast Forward Reference')) {
                     throw new InvalidArgumentException('An unfinished HTML block would hide the delivery reference.');
                 }
@@ -103,15 +103,15 @@ final readonly class ReleaseNotesRenderer implements ReleaseNotesRendererInterfa
      *
      * @param  string                   $description Authored description beginning with a list marker.
      * @param  string                   $references  Optional already rendered references shared by this fragment's principal items.
+     * @param  SourceDocument           $document    Parsed release entry with the principal item boundaries.
      * @return string                   Authored list with references attached only after the owning item's content.
      * @throws InvalidArgumentException When an open HTML block or comment would hide delivery references.
      */
-    private function authoredList(string $description, string $references): string
+    private function authoredList(string $description, string $references, SourceDocument $document): string
     {
         if ('' === $references) {
             return $description;
         }
-        $document = SourceDocument::analyze($description);
         $items = $document->principalItems();
         $lines = explode("\n", $description);
 

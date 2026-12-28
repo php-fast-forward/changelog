@@ -28,8 +28,10 @@ Composer installs the extracted archive as a path repository with
 match the archive exactly. Development dependencies, plugins and scripts
 are disabled.
 
-Set `CHANGELOG_PHAR_CANDIDATE` to a regular file to exercise a different
-[compiled CLI](../../docs/phar.md). Only the temporary copy receives those bytes.
+Leave `CHANGELOG_PHAR_CANDIDATE` unset to test the committed `dist/changelog`.
+To test another [compiled CLI](../../docs/phar.md), set the variable to a regular
+file. An empty path, a missing file or a symbolic link fails the suite.
+Only the temporary copy receives the selected bytes.
 
 Each run provides its own process environment, HOME, Composer homes/cache, Git
 identity and consumer repositories. It does not change the user's global
@@ -66,11 +68,10 @@ temporary consumer repositories.
 - A real fixture consolidation commit using the CLI's exact commit message and
   read-only publication validation from committed Git blobs, without remote writes.
 
-The final output reports assertions, executed commands and the retained fixture
-path. Command stdout/stderr logs remain there for diagnosis. An optional first
-argument selects another package checkout. An optional second argument reuses
-only a `composer-cache` directory created by an earlier packaging run under the
-system temporary directory; the user's normal Composer cache is rejected.
+Set `CHANGELOG_PACKAGING_ROOT` to test a different package checkout.
+To reuse a cache, set `CHANGELOG_PACKAGING_CACHE` to the `composer-cache`
+directory of a previous packaging fixture under the system temporary directory.
+The suite rejects the user's normal Composer cache.
 
 These integration checks live outside the unit suite and its source coverage
 gate. Unit tests continue to replace filesystem, process, network and environment

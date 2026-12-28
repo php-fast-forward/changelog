@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Updates the six standalone GitHub workflow examples to use a published PHAR release and explains how to check for Renovate support. ([#154](https://github.com/php-fast-forward/changelog/pull/154), [#147](https://github.com/php-fast-forward/changelog/issues/147))
+- Explains how command syntax errors, invalid option values and pending changes affect CLI exit codes. ([#174](https://github.com/php-fast-forward/changelog/pull/174), [#171](https://github.com/php-fast-forward/changelog/issues/171))
+- Keeps runtime checkout settings and stale pull request checks consistent across the feedback workflow. ([#173](https://github.com/php-fast-forward/changelog/pull/173), [#169](https://github.com/php-fast-forward/changelog/issues/169))
 - Clarifies how to install the CLI, check a first contribution before and after committing it, and try the GitHub workflow with publication disabled. ([#156](https://github.com/php-fast-forward/changelog/pull/156), [#143](https://github.com/php-fast-forward/changelog/issues/143))
 - The reusable lifecycle now defines shared automation secrets and PR status permissions in one place, preserving each job's access. ([#152](https://github.com/php-fast-forward/changelog/pull/152), [#140](https://github.com/php-fast-forward/changelog/issues/140))
 - Clarifies how Composer and the six public GitHub Actions run the compiled CLI and what the packaging checks verify. ([#155](https://github.com/php-fast-forward/changelog/pull/155), [#145](https://github.com/php-fast-forward/changelog/issues/145))
@@ -21,11 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reuses the verified release URL when previewing or repeating publication, keeping the same reported actions and tag checks. ([#166](https://github.com/php-fast-forward/changelog/pull/166), [#165](https://github.com/php-fast-forward/changelog/issues/165))
 - Clarifies how maintainers and agents verify the final version commit, release channel settings and branch and tag protections. ([#158](https://github.com/php-fast-forward/changelog/pull/158), [#146](https://github.com/php-fast-forward/changelog/issues/146))
 - Restores links to CLI setup, release channels, generated release files and the example workflow in the rendered guides. ([#157](https://github.com/php-fast-forward/changelog/pull/157), [#150](https://github.com/php-fast-forward/changelog/issues/150))
+- Avoids repeatedly parsing the same Markdown description during fragment validation and release rendering. ([#176](https://github.com/php-fast-forward/changelog/pull/176), [#172](https://github.com/php-fast-forward/changelog/issues/172))
 - Uses PHP's native string increment to calculate the next version, preserving support for components larger than the platform integer limit. ([#151](https://github.com/php-fast-forward/changelog/pull/151), [#142](https://github.com/php-fast-forward/changelog/issues/142))
 - Keeps the repository's CI jobs in sync by sharing the version inputs, validation steps and checkout settings they have in common. ([#144](https://github.com/php-fast-forward/changelog/pull/144), [#139](https://github.com/php-fast-forward/changelog/issues/139))
 
 ### Fixed
 
+- Rejects an empty PHAR candidate path during packaging checks so that a missing build cannot silently select the committed executable. ([#175](https://github.com/php-fast-forward/changelog/pull/175), [#170](https://github.com/php-fast-forward/changelog/issues/170))
 - PHAR qualification now reports missing or unexpected commands, arguments and options by comparing each build candidate with the source CLI. ([#160](https://github.com/php-fast-forward/changelog/pull/160), [#149](https://github.com/php-fast-forward/changelog/issues/149))
 - Prevents the development quality checks from hanging when a PHP subprocess writes large diagnostics to standard error. ([#163](https://github.com/php-fast-forward/changelog/pull/163), [#159](https://github.com/php-fast-forward/changelog/issues/159))
 - The required CLI check now rejects cancelled or incomplete qualification and distinguishes manual source checks from final version verification. ([#161](https://github.com/php-fast-forward/changelog/pull/161), [#148](https://github.com/php-fast-forward/changelog/issues/148))
