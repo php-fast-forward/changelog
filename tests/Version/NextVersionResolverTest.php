@@ -27,6 +27,7 @@ final class NextVersionResolverTest extends TestCase
 
     #[Test]
     #[TestWith(['1.2.3+build.7', VersionImpact::Patch, '1.2.4'])]
+    #[TestWith(['1.2.1299', VersionImpact::Patch, '1.2.1300'])]
     #[TestWith(['v1.2.3', VersionImpact::Minor, '1.3.0'])]
     #[TestWith(['V1.2.3+release.9', VersionImpact::Major, '2.0.0'])]
     #[TestWith(['99999999999999999999.2.3', VersionImpact::Major, '100000000000000000000.0.0'])]
