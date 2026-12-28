@@ -15,7 +15,10 @@ The verified blob runs from a temporary `.mjs` file removed on exit; no dependen
 from the PR is installed in this job. Changes to the helper itself still select
 full validation through the existing protected policy.
 
-For a PR the helper reads these environment inputs:
+The workflow sets `FF_MANAGED` to `true` for PRs from this repository's
+`changelog/version` branch. It selects full runtime and documentation checks
+before loading the classifier, even if the executable is unchanged. Other PRs
+pass these inputs to the helper.
 
 | Input | Meaning |
 | --- | --- |
@@ -37,12 +40,16 @@ require both. Git output is bounded to 8 MiB and 30 seconds. Main pushes, manual
 runs, missing identities or failed comparisons choose full validation.
 
 If the helper itself fails or omits an output, dependent jobs fail their first
-step. Repair the classifier or Git checkout and rerun the workflow; never edit
-the outputs to obtain a passing required context. Contribution and exact version
-transaction checks remain independent of this classifier. Compiling the PHAR is
-also independent: only an open managed version PR with native exact-head ownership
-proof can enter the build. Full source validation on main or an ordinary PR never
-authorizes a build; its packaging fixtures use the tracked executable.
+step. Repair the classifier or Git checkout and rerun the workflow. Never edit
+the outputs to obtain a passing required check. Contribution and signed version
+checks run independently of the classifier.
+
+Only [release preparation](../../docs/phar.md) on the current `main` can build
+a PHAR after the source checks pass and the preview identifies a release or
+history maintenance.
+Ordinary PRs use the tracked executable for packaging tests. Managed version
+PRs must verify the committed executable against the original qualified artifact
+regardless of which paths changed.
 
 Verify locally with `node --test tests/Workflow/ci-impact.test.mjs` and
 `composer test:workflows`, then actionlint the three repository workflows.
