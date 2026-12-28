@@ -10,14 +10,25 @@ declare(strict_types=1);
 
 namespace FastForward\Changelog\Tests\Packaging;
 
+use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\WithEnvironmentVariable;
 use PHPUnit\Framework\TestCase;
 
 /** Verifies the published archive contract independently of the development autoloader. */
 #[CoversNothing]
 final class PackagingTest extends TestCase
 {
+    /** An empty build output must never select the committed executable. */
+    #[WithEnvironmentVariable('CHANGELOG_PHAR_CANDIDATE', '')]
+    public function testEmptyCandidateCannotFallBackToCommittedPhar(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('PHAR candidate must be a regular file.');
+        (new PackagingFixture())->archive();
+    }
+
     /** Every public Action must find the same executable in the exported tree. */
     public function testArchiveContainsPublicActionsRuntimeAndSkillWithoutDevelopmentFiles(): void
     {
@@ -46,11 +57,10 @@ final class PackagingTest extends TestCase
             $files[] = 'resources/' . $file;
         }
 
-        $candidate = getenv('CHANGELOG_PHAR_CANDIDATE');
         foreach ($files as $file) {
             self::assertContains($file, $entries);
-            $expected = 'dist/changelog' === $file && false !== $candidate && '' !== $candidate
-                ? $candidate : $fixture->source . '/' . $file;
+            $expected = 'dist/changelog' === $file && null !== $fixture->candidate
+                ? $fixture->candidate : $fixture->source . '/' . $file;
             self::assertSame(hash_file('sha256', $expected), hash_file('sha256', $package . '/' . $file), $file);
         }
         foreach ($actions as $action) {
