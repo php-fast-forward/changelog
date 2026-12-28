@@ -4,18 +4,39 @@
   <img src="docs/_static/mascot-banner.png" alt="Dash organizing change fragments into a release history" width="840">
 </p>
 
-Independent Markdown fragments, automated PR checks and a reviewed version PR
-for PHP packages. Contributors add `.changelog/*.md`; the version workflow
-collects them into `CHANGELOG.md` and removes the consumed fragments.
+Describe each change in a small Markdown file called a **fragment**. GitHub
+checks the fragments in each pull request (PR). A version PR collects them
+into `CHANGELOG.md` for review and removes the files it used.
 
-The package is in 0.x development. Public interfaces may change before 1.0;
-review release notes and integration contracts before upgrading.
+Public interfaces may change during `0.x` development. Review the release notes
+and integration requirements before upgrading.
 
 [![PHP Version](https://img.shields.io/badge/php-%5E8.3-777BB4?logo=php&logoColor=white)](https://www.php.net/releases/)
 [![Composer Package](https://img.shields.io/badge/composer-fast--forward%2Fchangelog-F28D1A.svg?logo=composer&logoColor=white)](https://packagist.org/packages/fast-forward/changelog)
 [![Tests](https://img.shields.io/github/actions/workflow/status/php-fast-forward/changelog/repository-ci.yml?logo=githubactions&logoColor=white&label=tests&color=22C55E)](https://github.com/php-fast-forward/changelog/actions/workflows/repository-ci.yml)
 [![License](https://img.shields.io/github/license/php-fast-forward/changelog?color=64748B)](LICENSE)
 [![GitHub Sponsors](https://img.shields.io/github/sponsors/php-fast-forward?logo=githubsponsors&logoColor=white&color=EC4899)](https://github.com/sponsors/php-fast-forward)
+
+## 🛠️ CLI
+
+If your project already includes Changelog, run these commands from the project
+root. Replace the example with a description of your change.
+
+```sh
+vendor/bin/changelog add \
+  "Fixes Markdown parsing." --category=fixed --no-interaction
+vendor/bin/changelog check --no-interaction
+```
+
+`add` creates one file under `.changelog/`. `check` reports how many pending
+fragments it validated. Commit the new file with your change and leave
+`CHANGELOG.md` for the version PR. You can then [check your contribution
+against the base branch](docs/adoption.md#check-your-contribution).
+
+If your project needs the CLI, use Git, Composer and PHP `^8.3`. Run
+`composer require --dev fast-forward/changelog` before the example above.
+See [installation options and required PHP extensions](docs/adoption.md#run-the-compiled-cli)
+and the [command reference](docs/cli-fragments.md#public-cli).
 
 ## 🤖 GitHub Actions
 
@@ -68,9 +89,11 @@ whose default was disabled. The defaults below describe this source revision;
 verify the documentation at your selected ref before adoption.
 
 Each contribution PR adds a fragment. This workflow checks it, updates one PR
-comment and creates notes for Dependabot updates. After contributions merge,
-it prepares `changelog/version`: review that PR to update the central history
-and remove the consumed fragments. The workflow never merges it for you.
+comment and creates notes for Dependabot updates. If you use Renovate, check
+the [release requirements](docs/github-actions.md#renovate-fragments) first.
+After contributions merge, the workflow prepares `changelog/version`. Review
+that PR to update the central history and remove the consumed fragments.
+The workflow never merges it for you.
 
 ### Main settings
 
@@ -101,29 +124,10 @@ token needs the repository's Actions PR-creation permission; use an optional
 Review the [approved-merge publication contract](docs/publication.md) before
 merging the generated version PR.
 
-For an optional validation-only trial, add `publish: false` to `with`. Merging
-the version PR then updates history without creating a tag or GitHub release;
-later version PRs continue from that recorded version. Remove the override when
-you want normal automatic publication.
-
-## 🛠️ CLI
-
-Use PHP `^8.3` with Phar and zlib, Git and Composer. Install it as a development dependency;
-Composer exposes its ready-built PHAR at `vendor/bin/changelog`:
-
-```sh
-composer require --dev fast-forward/changelog
-vendor/bin/changelog add \
-  "Fixes Markdown parsing." --category=fixed --no-interaction
-vendor/bin/changelog check --no-interaction
-```
-
-The commands create one fragment and validate pending notes; no `init` or consumer
-build is needed. All runtime libraries are embedded and do not constrain the application's
-Composer graph. PHP services are development-source APIs, not exported by
-the consumer package.
-See [local setup, global installation and scripts](docs/adoption.md#run-the-compiled-cli) and the
-[command reference](docs/cli-fragments.md#public-cli). GitHub Actions run the same compiled CLI directly.
+For a trial, change `publish: true` to `publish: false` in the example above.
+Merging the version PR still updates history without creating a tag or GitHub
+release. Later version PRs continue from that recorded version. Restore `true`
+when you are ready to publish future releases.
 
 ## 🧠 Agent skill
 
@@ -149,10 +153,11 @@ consults the selected runtime's help and documentation.
 
 ## 🔌 Further integration
 
-Use the [optional Composer/PHP integration](docs/adoption.md#php-api) for classes
-inside an existing application, or
-[individual actions](docs/github-actions.md) for custom automation. Localized
-headings and trusted PHP templates are covered in [history and templates](docs/history.md).
+Composer installs a self-contained CLI. To work with the [development-only PHP
+services](docs/adoption.md#development-only-php-services), use a source checkout
+with development dependencies. See [individual Actions](docs/github-actions.md)
+for custom automation and [history and templates](docs/history.md) for localized
+headings and trusted PHP templates.
 
 ## 🤝 Contributing
 

@@ -30,9 +30,10 @@ which is also this revision's default:
 contributions prepare a reviewable version PR, and merging that approved PR
 publishes its tag and GitHub release. The workflow never merges it for you.
 
-For an optional validation-only trial, explicitly add `publish: false` to
-`with`. Set `prepare-release: false` as well when testing only contribution
-checks and comments. Remove those overrides for the normal lifecycle.
+For a trial, change `publish: true` to `publish: false` under `with` in the
+example. To test checks and comments without creating a version PR, also change
+`prepare-release` to `false`. Restore both values to `true` when you are ready
+for the full lifecycle.
 
 The caller grants the maximum required permissions; each internal job reduces
 them. PR-head checks use the ordinary read-only token. Feedback executes the
