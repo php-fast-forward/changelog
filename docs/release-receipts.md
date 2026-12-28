@@ -71,7 +71,8 @@ PR can then consume the complete pending set. See [version PR recovery](version-
 ## Git automation and publication
 
 Version automation builds its tree from the fresh approved source base and
-changes the central document and consumed-fragment deletion entries, plus any\nexplicitly configured [generated replacements](version-pull-request.md#generated-release-files).
+changes the central document and consumed-fragment deletion entries, plus
+replacements for explicitly configured [generated release files](version-pull-request.md).
 The signed Bot commit records scalar trailers for its source base, plan ID,
 resulting output hash and option fingerprint. There is no JSON file in that
 tree. PR titles, bodies, branch names and copied trailers confer no authority.

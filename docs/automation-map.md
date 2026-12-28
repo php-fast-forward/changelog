@@ -87,7 +87,7 @@ workflow. Only the read-only check retains the caller's cancellation group.
 Release channels have a separate repository lock; the Marketplace action uses
 force-updated major branches and an optional latest tag without an atomic
 old-SHA condition. A short SDK selector skips stale majors and gates latest by
-the greatest full stable tag. See [release channels](self-changelog.md#released-major-branches-and-latest).
+the greatest full stable tag. See [Released major branches and latest](self-changelog.md).
 
 ## Parallel maintenance lines
 

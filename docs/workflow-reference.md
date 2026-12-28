@@ -232,7 +232,7 @@ the default token also needs the repository's Actions PR-creation setting.
 When GitHub prevents the privileged event from starting, keep the ordinary
 `pull_request` contribution check enabled. Adopt the reviewed workflow and
 copy the two dispatch inputs and their forwarding expressions from the
-[consumer example](../resources/workflows/changelog.yml). Dispatch the caller
+[consumer example](https://github.com/php-fast-forward/changelog/blob/main/resources/workflows/changelog.yml). Dispatch the caller
 from its default branch with the open Dependabot PR number and its full current
 head SHA. The PR must target that same default branch.
 
