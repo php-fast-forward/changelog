@@ -189,7 +189,7 @@ jobs:
 
       - name: Check Out The Called Workflow Runtime
         uses: actions/checkout@v7.0.1
-        with:
+        with: &runtime-checkout
           repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
           ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
           path: .changelog-runtime
@@ -317,18 +317,13 @@ jobs:
             }
 
       - name: Check Out The Called Workflow Runtime
-        if: steps.fresh.outputs.current == 'true'
+        if: &current-snapshot steps.fresh.outputs.current == 'true'
         uses: actions/checkout@v7.0.1
-        with:
-          repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
-          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
-          path: .changelog-runtime
-          fetch-depth: 1
-          persist-credentials: false
+        with: *runtime-checkout
 
       - name: Authenticate Trusted GitHub Operations
         id: auth
-        if: steps.fresh.outputs.current == 'true'
+        if: *current-snapshot
         uses: ./.changelog-runtime/.github/actions/github-auth
         with:
           app-client-id: ${{ inputs.app-client-id }}
@@ -341,7 +336,7 @@ jobs:
           automation-actor: ${{ inputs.automation-actor }}
 
       - name: Create Or Update One Changelog Comment
-        if: steps.fresh.outputs.current == 'true'
+        if: *current-snapshot
         uses: marocchino/sticky-pull-request-comment@v4.0.2
         with:
           GITHUB_TOKEN: ${{ steps.auth.outputs.token }}
