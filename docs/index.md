@@ -9,9 +9,10 @@ workflow consolidates them into `CHANGELOG.md`.
 | Task | Guide |
 | --- | --- |
 | Set up GitHub automation | [Guided project setup](project-installation.md) → [Reusable lifecycle](reusable-lifecycle.md) |
-| Run the compiled local CLI | [Local first use](adoption.md) → [Fragment and command reference](cli-fragments.md) |
+| Contribute to an existing project | [Add and check a fragment](cli-fragments.md) |
+| Install the CLI | [Local and global installation](adoption.md) |
 | Manage project instructions from GitHub | [Skill installation](skills.md) → [Composer lifecycle](composer-skills.md) |
-| Develop source PHP services (development checkout only) | [Source services](adoption.md) → [Dependencies](dependencies.md) |
+| Develop PHP services in a source checkout | [Source services](adoption.md) → [Dependencies](dependencies.md) |
 
 ## Automation and releases
 

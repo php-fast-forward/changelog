@@ -99,16 +99,28 @@ a replacement PR. GitHub does not provide an atomic PR-state/ref transaction; a
 closure after the last check can still produce a reported conflict without granting
 creation authority. Publication keeps the same generated-file policy.
 
-The final managed head receives an explicit `workflow_dispatch` of repository
-Tests on `changelog/version`, binding its PR number, base and head. This produces
-real checks on that ref even when the writer uses `GITHUB_TOKEN`, whose writes
-need not trigger pull-request events. The native guard runs again, then a fresh
-build and platform/packaging/source gates verify the final head; compiled parity
-must match its tracked bytes before approval. A direct pull-request event for the managed branch must pass the same native
-proof, build qualification and parity; ordinary PR events never compile. Main's bootstrap and
-candidate workflow checks do not stand in for that final-head CI run. Dispatching
-the managed branch with default or incomplete qualification inputs fails the
-compiled gate rather than reporting source-only validation as release qualification.
+## Required check before merge
+
+Every PR into `main` must pass the GitHub Actions check
+`Compiled CLI Matches Qualified Source`. For ordinary PRs this check verifies
+the source and packaging results. For a version PR, look for two distinct runs.
+
+1. On `main`, `qualify-version / Compiled CLI Matches Qualified Source` verifies
+   the candidate so the writer can refresh the executable. Keep the PR open.
+2. After the signed refresh, the writer dispatches Repository Tests on
+   `changelog/version` with the PR number and exact base and head SHAs.
+   This works even when a `GITHUB_TOKEN` write triggers no PR event.
+   The unprefixed check on that head repeats the ownership proof, build,
+   platform, packaging and source tests. It also compares the qualified
+   executable byte for byte with `dist/changelog` in the PR. A direct PR
+   event for the managed branch requires the same proof and comparison.
+
+Wait for the unprefixed check on the current version head before merging.
+If qualification is cancelled, a required result is missing or the executable
+differs, inspect the failing job and rerun qualification for the current head.
+Dispatching the managed branch with incomplete inputs fails the check.
+Source-only dispatches on other refs report `Manual Source Validation`.
+
 Qualifier concurrency groups include their parent run identity and remain separate
 from source validation, so a subsequent main push cannot cancel them or be cancelled
 by them. Freshness checks still reject qualification superseded by a new main.

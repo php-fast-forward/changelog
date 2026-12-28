@@ -74,20 +74,18 @@ Windows integration uploads JUnit timings for measured performance investigation
 The internal caller separates read-only PR checks from trusted write events.
 Its `Check Contribution / Check Changelog` status is a consumer protection
 setting; skipped jobs do not remove the caller's permission requirements.
-Only successful publication outputs can start the internal image job; its published
-SHA must match the approved merged event. Channel promotion instead receives a real
-published/edited stable release event. Publication with GITHUB_TOKEN does not emit a new
-workflow run; channel activation requires the separately reviewed credential route.
+Publishing or editing a stable GitHub Release can trigger channel promotion.
+Releases created with `GITHUB_TOKEN` do not start that workflow. See the
+[publication credentials guide](github-app.md) for the separate App setup.
 
-Version and publication retain their shared repository/base lock inside the
-public operations. Dependabot and feedback have PR-specific locks; the image
-has a tag-specific lock and rechecks its exact source. The caller adds no outer
-lock with a nested operation's group: that could make a job wait for its own
-workflow. Only the read-only check retains the caller's cancellation group.
+Version preparation and publication share a lock for each repository and base
+branch. Dependabot and feedback use PR-specific locks. The caller avoids reusing
+a nested operation's lock so a job cannot wait for its own workflow.
+Only the read-only check retains the caller's cancellation group.
 Release channels have a separate repository lock; the Marketplace action uses
 force-updated major branches and an optional latest tag without an atomic
 old-SHA condition. A short SDK selector skips stale majors and gates latest by
-the greatest full stable tag. See [release channels](self-changelog.md#released-major-branches-and-latest).
+the greatest full stable tag. See [Released major branches and latest](self-changelog.md).
 
 ## Parallel maintenance lines
 

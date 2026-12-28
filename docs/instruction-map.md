@@ -23,7 +23,7 @@ automatic native-agent discovery; agents follow the explicit root link.
 | Reserve | `.agents/skills` | Skills consumed by the project; no generated copies or aliases of the published resource. |
 | Retire | `CLAUDE.md`, `.github/copilot-instructions.md`, old Codex/Claude skill links | Remove unused host-specific distribution adapters; no automatic native-host support claim. |
 | Retire | `scripts/skills-sync.mjs`, its test and guide | Link synchronization is no longer a repository responsibility; no replacement generator is needed. |
-| Retain | `scripts/{lint,php-files,phpdoc,verify-quality}.php` | Actual development gates; excluded from consumer archives and runtime images. |
+| Retain | `scripts/{lint,php-files,phpdoc,verify-quality}.php` | Development checks excluded from consumer archives. The compiled CLI runs independently of these scripts. |
 | Retain/update | `.github/actions/{check,pr-status,dependabot,version,publish,history}` | Stable public composite Action paths; metadata and compiled PHAR remain in shared archives. |
 | Retain | `.github/actions/github-auth` | Trusted internal authentication helper; not a public integration contract. |
 | Add | `.github/workflows/repository-impact.yml`, `.github/scripts/ci-impact.{mjs,md}` | Read-only internal validation classifier and its operational guide; preserves required check identities and contribution validation. |

@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+namespace FastForward\Changelog\Tests\Workflow;
+
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Process\Process;
 

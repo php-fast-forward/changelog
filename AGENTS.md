@@ -3,6 +3,15 @@
 This repository contains the standalone changelog domain, CLI and automation
 used across Fast Forward PHP packages.
 
+## Start with the change
+
+1. Check the branch, base commit and local diff. Identify the command or job
+   affected, its callers and the behavior that must stay the same.
+2. Reuse the existing PHP services and test namespaces. Keep shell and Node.js
+   checks focused on the workflow behavior they exercise.
+3. Run the focused checks below. Report the exact revision, results and any
+   checks you could not run. Keep repository changes and release approval separate.
+
 ## Repository Surfaces
 
 - CLI entrypoint: [`bin/changelog`](bin/changelog)
@@ -30,9 +39,9 @@ used across Fast Forward PHP packages.
 - PHP `^8.3` is the minimum supported runtime; code updates MUST NOT require PHP 8.4 or newer.
 - Run `composer check` for independent quality gates. Rector/ECS check and fix
   scripts are separate; revalidate after applying fixes.
-- Run `composer test:workflows` after reusable workflow changes; its isolated
-  Bash/JavaScript fixtures need Node.js only for development. Run actionlint on
-  changed workflow contracts and verify the effective consumer jobs separately.
+- For workflow changes, run `composer test:workflows` and actionlint. Verify the
+  effective consumer jobs separately. The Bash and JavaScript fixtures need
+  Node.js only for development.
 - Keep `composer.lock` for reproducible contributor, CI and compiled CLI builds.
   Consumers receive the compiled CLI and PHP/extension requirements only. Runtime
   library roots live in `require-dev` and `extra.phar.runtime-packages`; source
@@ -113,15 +122,14 @@ used across Fast Forward PHP packages.
   already published commits; they are not maintenance branches and cannot replace
   concrete tags as version evidence. Configuring or moving channels is a separate
   operation with its own reviewed workflow and publication authority.
-- The proposed `repository-release-channels.yml` uses actions-tagger on real
-  published/edited stable release events to maintain `v<major>` branches and
-  the upstream moving `latest` tag. A small inline SDK selector prevents known
-  stale-release and cross-major regressions. Activation
-  requires separate publication-credential, environment and ruleset approval;
-  the default GITHUB_TOKEN publication does not trigger that workflow. Do not
-  simulate events or move existing channel refs as an incidental test.
-  The PHP updater and manual arbitrary tag/SHA dispatch are removed. See the
-  self-changelog guide for the changed concurrency guarantees and recovery limits.
+- Before a version merge, verify that **Compiled CLI Matches Qualified Source**
+  succeeded on the final PR head and that **Require Exact Final Head Parity**
+  ran. A successful `qualify-version` job on `main` precedes the binary refresh.
+- `repository-release-channels.yml` handles eligible published or edited stable
+  releases when enabled. Changes to credentials, environments and rulesets
+  require separate approval. Never simulate a live event or move a ref to test
+  it. See the [channel guide](docs/self-changelog.md#released-major-branches-and-latest)
+  for opt-in, selection, concurrency and recovery.
 - A channel update does not authorize another release. `@v0` can cross breaking
   development minors; keep the skill/Composer constraint aligned with its declared
   product contract rather than assuming it has the same range.
@@ -184,7 +192,7 @@ procedures stay in their package entrypoint. The instruction map is recorded in
 - [Composer skill lifecycle](docs/composer-skills.md): documents source selection, plugin execution, automatic reconstruction and update/removal limits; consumer activation remains explicit.
 - [Docker migration](docs/docker.md): explains the replacement of image builds with direct PHAR execution.
 - [Automation map](docs/automation-map.md): maps public/internal automation, parallel maintenance selectors and publication-channel boundaries; defines consumption paths and shared-archive boundaries.
-- [Release channels](docs/self-changelog.md#released-major-branches-and-latest): owns major-branch/latest-tag promotion, pending activation and recovery limits; never authorizes remote configuration or ref changes.
+- [Release channels](docs/self-changelog.md#released-major-branches-and-latest) covers promotion, effective rules and recovery limits. It grants no authority to change configuration or refs.
 - [Workflow reference](docs/workflow-reference.md): lists public inputs, defaults, secrets, outputs and permissions; publication defaults to enabled after an approved version-PR merge, while `publish: false` is an explicit validation choice.
 - [Consumer workflow example](resources/workflows/README.md): explains the single caller, reviewed product pin and optional lifecycle settings; copying a workflow does not grant merge or publication authority.
 - [PHAR fixture](tests/Phar/verify.php): verifies the ready executable in disposable projects; see [distribution](docs/phar.md) for build and runtime guarantees.

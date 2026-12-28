@@ -62,40 +62,11 @@ final readonly class NextVersionResolver implements NextVersionResolverInterface
         $minor = $matches['minor'];
         $patch = $matches['patch'];
         $nextVersion = match ($impact) {
-            VersionImpact::Major => sprintf('%s.0.0', $this->increment($major)),
-            VersionImpact::Minor => sprintf('%s.%s.0', $major, $this->increment($minor)),
-            VersionImpact::Patch => sprintf('%s.%s.%s', $major, $minor, $this->increment($patch)),
+            VersionImpact::Major => sprintf('%s.0.0', str_increment($major)),
+            VersionImpact::Minor => sprintf('%s.%s.0', $major, str_increment($minor)),
+            VersionImpact::Patch => sprintf('%s.%s.%s', $major, $minor, str_increment($patch)),
         };
 
         return new VersionResolution($nextVersion, $impact, []);
-    }
-
-    /**
-     * Increments an unsigned decimal component without machine-integer limits.
-     *
-     * Semantic-version components MAY exceed the platform integer size, so
-     * callers MUST retain them as strings throughout the calculation.
-     *
-     * @param string $component Unsigned decimal SemVer component retained as a string to avoid integer overflow.
-     *
-     * @return string Incremented unsigned decimal component without machine-integer overflow.
-     */
-    private function increment(string $component): string
-    {
-        $digits = str_split($component);
-
-        for ($index = count($digits) - 1; 0 <= $index; --$index) {
-            if ('9' === $digits[$index]) {
-                $digits[$index] = '0';
-
-                continue;
-            }
-
-            $digits[$index] = (string) ((int) $digits[$index] + 1);
-
-            return implode('', $digits);
-        }
-
-        return '1' . implode('', $digits);
     }
 }
