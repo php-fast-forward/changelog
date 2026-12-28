@@ -36,6 +36,12 @@ function request(string $url, string $token, ?array $payload = null): array
     return [curl_getinfo($curl, CURLINFO_RESPONSE_CODE), $body];
 }
 
+/** Allow for a lost dispatch response (10s), reconciliation (2+4+8+16s) and scheduler latency. */
+function claimRetryDelay(string $operation, int $code, int $retry): ?int
+{
+    return 'claim' === $operation && 409 === $code ? ([1, 2, 4, 8, 16, 16, 16][$retry] ?? null) : null;
+}
+
 /** Obtain fresh OIDC proof for each operation. A run can start before GitHub returns its ID to the Worker. */
 function post(string $origin, string $job, string $operation, array $payload): array
 {
@@ -53,10 +59,11 @@ function post(string $origin, string $job, string $operation, array $payload): a
         if ('claim' === $operation && 200 === $code) {
             return json_decode($body, true, flags: JSON_THROW_ON_ERROR);
         }
-        if ('claim' !== $operation || 409 !== $code || $retry >= 3) {
+        $delay = claimRetryDelay($operation, $code, $retry);
+        if (null === $delay) {
             throw new RuntimeException('Worker refused this operation.');
         }
-        sleep(1 << $retry);
+        sleep($delay);
     }
 }
 
@@ -150,8 +157,12 @@ function verdict(int $exit, string $output): array
         && is_int($result['fragments'] ?? null) && $result['fragments'] >= 0) {
         return ['outcome' => 'valid', 'fragments' => $result['fragments']];
     }
-    if (1 === $exit && str_starts_with($result['error'] ?? '', 'Changelog check failed: {')) {
-        return ['outcome' => 'invalid'];
+    $prefix = 'Changelog check failed: ';
+    if (1 === $exit && str_starts_with($result['error'] ?? '', $prefix . '{')) {
+        $errors = json_decode(substr($result['error'], strlen($prefix)), true, flags: JSON_THROW_ON_ERROR);
+        if ([] !== $errors && !array_key_exists('@git', $errors)) {
+            return ['outcome' => 'invalid'];
+        }
     }
 
     throw new RuntimeException('No conclusive validation result.');

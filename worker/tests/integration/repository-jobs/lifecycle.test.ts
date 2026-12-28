@@ -140,6 +140,28 @@ it.each(['rerun', 'close', 'revoke'])('expires completed jobs and handles %s on 
   });
 });
 
+it.each([1, 4])('retains reruns after %i failed final check updates', async failures => {
+  const dispatch = vi.mocked(GitHub.prototype.dispatch).mockRejectedValue(new Error('unavailable'));
+  const update = vi.mocked(GitHub.prototype.updateCheck);
+  for (let i = 0; i < failures; i++) update.mockRejectedValueOnce(new Error('offline'));
+  const id = await start();
+  for (let i = 0; i < 4 + Math.min(failures + 1, 4); i++) {
+    vi.advanceTimersByTime(2000 * 2 ** i);
+    await runDurableObjectAlarm(repo());
+  }
+  expect(dispatch).toHaveBeenCalledTimes(5);
+  expect(update).toHaveBeenCalledTimes(Math.min(failures + 1, 4));
+  expect(update).toHaveBeenLastCalledWith(91, 'action_required', expect.any(String));
+  expect((await repo().claim(id, 123)).status).toBe(403);
+  dispatch.mockResolvedValue(124);
+  vi.mocked(GitHub.prototype.createCheck).mockResolvedValue(92);
+  await repo().enqueue('retry', identity, { type: 'rerun', check: 91 });
+  await runDurableObjectAlarm(repo());
+  await runDurableObjectAlarm(repo());
+  expect(GitHub.prototype.createCheck).toHaveBeenCalledTimes(2);
+  expect(dispatch).toHaveBeenCalledTimes(6);
+});
+
 it('retries preparation when dispatch has not been sent', async () => {
   const dispatch = vi.mocked(GitHub.prototype.dispatch).mockRejectedValueOnce(new Error('token unavailable'));
   const reconcile = vi.spyOn(GitHub.prototype, 'reconcile').mockResolvedValue(456);

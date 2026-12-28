@@ -140,7 +140,10 @@ export class RepositoryJobs extends DurableObject<Env> {
     switch (event.type) {
       case 'job': {
         const job = this.kv.get<Job>(event.id);
-        if (job && !job.closed) await this.processJob(api, target, job);
+        if (!job) return;
+        // A closed job still queued for work only needs its final check update.
+        if (job.closed) await this.close(api, job, 'action_required', 'Unable to complete validation. Request a rerun.');
+        else await this.processJob(api, target, job);
         return;
       }
       case 'pr': await this.refresh(api, target, event.pr); break;
@@ -199,20 +202,19 @@ export class RepositoryJobs extends DurableObject<Env> {
     } catch (error) {
       const delay = Math.max(2000 * 2 ** task.tries, error instanceof GitHubError ? error.retryAfter : 0);
       console.warn('Job processing failed', task.key, task.tries, error instanceof GitHubError ? error.status : 'internal');
-      if (task.tries < 4) {
-        this.sql.exec('UPDATE work SET due = ?, tries = tries + 1 WHERE key = ?', Date.now() + delay, task.key);
-      } else {
+      if (task.tries >= 4) {
         const job = this.kv.get<Job>(task.key);
-        const target = this.target();
-        if (job && target) {
-          try {
-            await this.close(new GitHub(this.env, target), job, 'action_required', 'Unable to complete validation. Request a rerun.');
-          } catch {
-            console.warn('Check update unavailable', task.key);
-            this.forget(task.key);
-          }
-        } else this.forget(task.key);
+        if (!job?.check) return this.forget(task.key);
+        // Reject late callbacks and keep the rerun route even if GitHub stays unavailable.
+        job.closed = true;
+        this.kv.put(job.id, job);
+        if (task.tries >= 8) {
+          console.warn('Check update unavailable', task.key);
+          this.sql.exec('UPDATE work SET body = NULL, due = ? WHERE key = ?', Date.now() + retention, job.id);
+          return;
+        }
       }
+      this.sql.exec('UPDATE work SET due = ?, tries = tries + 1 WHERE key = ?', Date.now() + delay, task.key);
     } finally {
       await this.arm();
     }

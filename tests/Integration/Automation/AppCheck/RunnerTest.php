@@ -13,6 +13,7 @@ use Symfony\Component\Filesystem\Filesystem;
 
 use function FastForward\Changelog\Workflow\AppCheck\argumentsFor;
 use function FastForward\Changelog\Workflow\AppCheck\checkout;
+use function FastForward\Changelog\Workflow\AppCheck\claimRetryDelay;
 use function FastForward\Changelog\Workflow\AppCheck\process;
 use function FastForward\Changelog\Workflow\AppCheck\verdict;
 
@@ -79,6 +80,30 @@ final class RunnerTest extends TestCase
         } finally {
             $files->remove($root);
         }
+    }
+
+    /** A lost dispatch response can be reconciled before the last claim attempt. Other failures stop immediately. */
+    public function testOnlyPendingClaimsWaitForReconciliation(): void
+    {
+        $wait = 0;
+        for ($retry = 0; $retry < 7; ++$retry) {
+            $delay = claimRetryDelay('claim', 409, $retry);
+            self::assertNotNull($delay);
+            $wait += $delay;
+        }
+        self::assertGreaterThan(10 + 2 + 4 + 8 + 16, $wait);
+        self::assertNull(claimRetryDelay('claim', 409, $retry));
+        self::assertNull(claimRetryDelay('result', 409, 0));
+        self::assertNull(claimRetryDelay('claim', 403, 0));
+    }
+
+    /** Git failure makes the comparison inconclusive even if other errors were also collected. */
+    #[TestWith(['{"@git":["missing object"]}'])]
+    #[TestWith(['{"@contribution":["missing fragment"],"@git":["missing object"]}'])]
+    public function testGitFailureIsOperational(string $diagnostics): void
+    {
+        $this->expectException(RuntimeException::class);
+        verdict(1, json_encode(['error' => 'Changelog check failed: ' . $diagnostics], JSON_THROW_ON_ERROR));
     }
 
     /** A validation failure reports only its category. Operational failures cannot masquerade as invalid fragments. */
