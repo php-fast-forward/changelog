@@ -234,13 +234,11 @@ GRAPHQL,
             throw new RuntimeException('The release tag already points to another commit; it will never be moved.');
         }
 
-        if (null !== $release) {
-            $this->releaseUrl($release, $tag, $evidence->notes);
-
-            if (null === $sha) {
-                throw new RuntimeException('An existing release has no verified matching tag; publication refused.');
-            }
+        $url = null === $release ? null : $this->releaseUrl($release, $tag, $evidence->notes);
+        if (null !== $release && null === $sha) {
+            throw new RuntimeException('An existing release has no verified matching tag; publication refused.');
         }
+
         $actions = [];
 
         if (null === $sha) {
@@ -251,32 +249,26 @@ GRAPHQL,
             $actions[] = 'create_release';
         }
 
-        if ($dryRun) {
-            return new PublicationResult(
-                state: 'dry-run',
-                version: $evidence->version,
-                tag: $tag,
-                sha: $evidence->sha,
-                url: null === $release ? null : $this->releaseUrl($release, $tag, $evidence->notes),
-                actions: $actions,
-            );
-        }
+        if (! $dryRun) {
+            if (null === $sha) {
+                $this->createTag($evidence, $root, $tag);
+            }
 
-        if (null === $sha) {
-            $this->createTag($evidence, $root, $tag);
-        }
+            $url ??= $this->releaseUrl($this->createRelease($evidence, $root, $tag), $tag, $evidence->notes);
 
-        $release ??= $this->createRelease($evidence, $root, $tag);
-        $url = $this->releaseUrl($release, $tag, $evidence->notes);
-
-        if ($this->tagSha($root, $tag) !== $evidence->sha) {
-            throw new RuntimeException(
-                'The release tag changed during publication; no tag rewrite or release update was attempted.',
-            );
+            if ($this->tagSha($root, $tag) !== $evidence->sha) {
+                throw new RuntimeException(
+                    'The release tag changed during publication; no tag rewrite or release update was attempted.',
+                );
+            }
         }
 
         return new PublicationResult(
-            state: [] === $actions ? 'unchanged' : 'published',
+            state: match (true) {
+                $dryRun => 'dry-run',
+                [] === $actions => 'unchanged',
+                default => 'published',
+            },
             version: $evidence->version,
             tag: $tag,
             sha: $evidence->sha,
