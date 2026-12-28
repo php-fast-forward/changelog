@@ -113,6 +113,57 @@ it('keeps a rerun separate from the original failure on the same commit', async 
   expect(GitHub.prototype.updateCheck).toHaveBeenLastCalledWith(92, 'timed_out', expect.any(String));
 });
 
+it.each(['active', 'compacted', 'legacy'])('reruns only the matching suite once for a %s record', async kind => {
+  const id = await start();
+  await repo().claim(id, 123);
+  await repo().result(id, 123, result);
+  await runDurableObjectAlarm(repo());
+  if (kind !== 'active') {
+    vi.advanceTimersByTime(8 * 86_400_000);
+    await runDurableObjectAlarm(repo());
+    await runDurableObjectAlarm(repo());
+    await runInDurableObject(repo(), (_, state) => {
+      expect(state.storage.kv.get(id)).toBeUndefined();
+      if (kind === 'legacy') {
+        const key = `pr:${pr.pr}`;
+        const record = state.storage.kv.get<{ head?: string }>(key)!;
+        delete record.head;
+        state.storage.kv.put(key, record);
+      }
+    });
+  }
+
+  const deliver = async (delivery: string, head: string) => {
+    await repo().enqueue(delivery, identity, { type: 'suite', head });
+    // Step through suite selection, the per-check retry and dispatch.
+    for (let i = 0; i < 3; i++) await runDurableObjectAlarm(repo());
+  };
+  const dispatch = vi.mocked(GitHub.prototype.dispatch);
+  const lookup = vi.mocked(GitHub.prototype.snapshot).mockClear();
+  await deliver('unrelated', 'd'.repeat(40));
+  expect(lookup.mock.calls).toEqual(kind === 'legacy' ? [[pr.pr]] : []);
+  expect(dispatch).toHaveBeenCalledTimes(1);
+
+  vi.mocked(GitHub.prototype.createCheck).mockResolvedValue(92);
+  await deliver('suite', snapshot.head);
+  await deliver('suite', snapshot.head);
+  expect(dispatch).toHaveBeenCalledTimes(2);
+  const second = dispatch.mock.calls[1][0];
+  expect(GitHub.prototype.createCheck).toHaveBeenLastCalledWith(snapshot.head, second);
+  expect(await (await repo().claim(second, 123)).json()).toMatchObject({ pr: 7, attempt: 2 });
+});
+
+it('ignores a queued suite rerun if the PR moves before the retry alarm', async () => {
+  await start();
+  await repo().enqueue('suite', identity, { type: 'suite', head: snapshot.head });
+  await runDurableObjectAlarm(repo());
+  vi.mocked(GitHub.prototype.snapshot).mockResolvedValue({ ...snapshot, head: 'd'.repeat(40) });
+  await runDurableObjectAlarm(repo());
+  await runDurableObjectAlarm(repo());
+  expect(GitHub.prototype.updateCheck).not.toHaveBeenCalled();
+  expect(GitHub.prototype.dispatch).toHaveBeenCalledTimes(1);
+});
+
 it.each(['rerun', 'close', 'revoke'])('expires completed jobs and handles %s on the latest check', async action => {
   const id = await start();
   await repo().claim(id, 123);

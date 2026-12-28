@@ -29,10 +29,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Prevents unrelated comments from stalling a queued Changelog App check on an ordinary pull request. The App still verifies waiver and maintenance approvals. ([#177](https://github.com/php-fast-forward/changelog/pull/177))
+- Selecting **Re-run all checks** in GitHub now starts a fresh Fast Forward Changelog check for the same commit, even when the repository has no Changelog workflow. ([#177](https://github.com/php-fast-forward/changelog/pull/177))
+- Uses the existing dispatcher App installation to verify the central workflow revision so GitHub’s rate limit for anonymous requests no longer blocks Changelog checks. ([#177](https://github.com/php-fast-forward/changelog/pull/177))
 - Rejects an empty PHAR candidate path during packaging checks so that a missing build cannot silently select the committed executable. ([#175](https://github.com/php-fast-forward/changelog/pull/175), [#170](https://github.com/php-fast-forward/changelog/issues/170))
 - PHAR qualification now reports missing or unexpected commands, arguments and options by comparing each build candidate with the source CLI. ([#160](https://github.com/php-fast-forward/changelog/pull/160), [#149](https://github.com/php-fast-forward/changelog/issues/149))
 - Prevents the development quality checks from hanging when a PHP subprocess writes large diagnostics to standard error. ([#163](https://github.com/php-fast-forward/changelog/pull/163), [#159](https://github.com/php-fast-forward/changelog/issues/159))
 - The required CLI check now rejects cancelled or incomplete qualification and distinguishes manual source checks from final version verification. ([#161](https://github.com/php-fast-forward/changelog/pull/161), [#148](https://github.com/php-fast-forward/changelog/issues/148))
+- Fixes a redirect setting that stopped the Cloudflare Worker before its first GitHub API request and prevented pull request checks from starting. ([#177](https://github.com/php-fast-forward/changelog/pull/177))
 - Fixes Composer PSR-4 warnings when loading the workflow test fixtures. ([#153](https://github.com/php-fast-forward/changelog/pull/153), [#141](https://github.com/php-fast-forward/changelog/issues/141))
 
 ## [0.8.0] - 2026-12-28
