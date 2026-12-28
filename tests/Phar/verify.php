@@ -29,9 +29,13 @@ $verify = static function (bool $condition, string $message) use (&$assertions):
         throw new RuntimeException($message);
     }
 };
-$run = static function (array $arguments, int $exit = 0) use ($artifact, $temporary, $verify, $environment): string {
+$run = static function (
+    array $arguments,
+    int $exit = 0,
+    ?string $executable = null,
+) use ($artifact, $temporary, $verify, $environment): string {
     $process = new Symfony\Component\Process\Process(
-        [PHP_BINARY, '-d', 'memory_limit=128M', $artifact, ...$arguments],
+        [PHP_BINARY, '-d', 'memory_limit=128M', $executable ?? $artifact, ...$arguments],
         $temporary,
         $environment,
     );
@@ -69,6 +73,32 @@ try {
     }
     $verify(!is_dir('phar://changelog-inspection.phar/vendor/phpunit'), 'Development tooling must not be bundled.');
     $verify(str_contains($run(['list', '--raw']), 'skill:install'), 'Standalone command list unavailable.');
+    // Only explicit build candidates must match the checkout. The committed PHAR can predate it.
+    if (isset($argv[1])) {
+        $cliNames = static function (string $json): array {
+            $list = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+            $names = [];
+            foreach ($list['commands'] as $command) {
+                $name = $command['name'];
+                $names[] = $name;
+                foreach (array_keys($command['definition']['arguments']) as $argument) {
+                    $names[] = "$name <$argument>";
+                }
+                foreach (array_keys($command['definition']['options']) as $option) {
+                    $names[] = "$name --$option";
+                }
+            }
+
+            return $names;
+        };
+        $list = ['list', '--format=json'];
+        $expected = $cliNames($run($list, executable: $source . '/bin/changelog'));
+        $actual = $cliNames($run($list));
+        $missing = array_diff($expected, $actual);
+        $unexpected = array_diff($actual, $expected);
+        $verify([] === $missing, 'PHAR candidate is missing ' . implode(', ', $missing));
+        $verify([] === $unexpected, 'PHAR candidate unexpectedly exposes ' . implode(', ', $unexpected));
+    }
     $run(['not-a-command'], 1);
     $baseline = glob(dirname($temporary) . '/fast-forward-changelog-*');
     $preview = json_decode($run(['skill:install', '--dry-run', '--json']), true, 512, JSON_THROW_ON_ERROR);
