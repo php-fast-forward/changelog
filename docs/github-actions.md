@@ -13,13 +13,18 @@ focuses on complete event callers and the behavior of each operation.
 Choose only the operations your custom workflow needs. Running these callers
 alongside the lifecycle for the same events would run each operation twice.
 
-The six examples use [v0.8.0](https://github.com/php-fast-forward/changelog/releases/tag/v0.8.0).
+The six examples use `@v0`, a moving branch that follows published `0.x`
+releases. Minor releases in `0.x` can introduce breaking changes. The `@latest`
+tag can also move across major versions. For reproducible runs, pin a verified
+full release tag or its reviewed commit SHA.
+
 Each reusable workflow runs on Linux with Bash and Git. Its composite Action
 sets up PHP and runs the packaged `dist/changelog` executable (PHAR) separately
 from your project. See [compiled runtime paths and identity](phar.md).
 
-Keep an existing project's reviewed pin. To use another release, verify its tag
-and commit, then compare each example with the inputs under `on.workflow_call`
+Keep an existing project's reviewed pin. Before adopting a channel, match its
+commit to a [published release](https://github.com/php-fast-forward/changelog/releases).
+Then compare each example with the inputs under `on.workflow_call`
 and the job permissions in that release's `.github/workflows/changelog-*.yml`.
 Check the corresponding `.github/actions/<operation>/action.yml` and bundled
 CLI at the same commit before relying on a new option.
@@ -77,7 +82,7 @@ jobs:
       contents: read
       pull-requests: read
       issues: read
-    uses: php-fast-forward/changelog/.github/workflows/changelog-check.yml@v0.8.0
+    uses: php-fast-forward/changelog/.github/workflows/changelog-check.yml@v0
     with:
       pull-request: ${{ github.event.pull_request.number }}
       head-sha: ${{ github.event.pull_request.head.sha }}
@@ -113,7 +118,7 @@ jobs:
       pull-requests: write
       issues: read
       statuses: write
-    uses: php-fast-forward/changelog/.github/workflows/changelog-pr-status.yml@v0.8.0
+    uses: php-fast-forward/changelog/.github/workflows/changelog-pr-status.yml@v0
     with:
       pull-request: ${{ github.event.pull_request.number }}
       head-sha: ${{ github.event.pull_request.head.sha }}
@@ -183,7 +188,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: read
-    uses: php-fast-forward/changelog/.github/workflows/changelog-dependabot.yml@v0.8.0
+    uses: php-fast-forward/changelog/.github/workflows/changelog-dependabot.yml@v0
     with:
       pull-request: ${{ github.event.pull_request.number }}
       head-sha: ${{ github.event.pull_request.head.sha }}
@@ -251,7 +256,7 @@ jobs:
       contents: write
       pull-requests: write
       issues: read
-    uses: php-fast-forward/changelog/.github/workflows/changelog-version.yml@v0.8.0
+    uses: php-fast-forward/changelog/.github/workflows/changelog-version.yml@v0
     with:
       base-branch: main
       managed-branch: changelog/version
@@ -314,7 +319,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: read
-    uses: php-fast-forward/changelog/.github/workflows/changelog-publish.yml@v0.8.0
+    uses: php-fast-forward/changelog/.github/workflows/changelog-publish.yml@v0
     with:
       base-branch: main
       pull-request: ${{ github.event.pull_request.number }}
@@ -351,7 +356,7 @@ jobs:
   changelog:
     permissions:
       contents: read
-    uses: php-fast-forward/changelog/.github/workflows/changelog-history.yml@v0.8.0
+    uses: php-fast-forward/changelog/.github/workflows/changelog-history.yml@v0
     with:
       base-branch: main
       operation: ${{ inputs.operation }}
