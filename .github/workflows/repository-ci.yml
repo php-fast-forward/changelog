@@ -192,7 +192,9 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/phar
       - name: Qualify the same compiled bytes on every supported platform
-        run: php tests/Phar/verify.php "${{ runner.temp }}/phar/changelog"
+        run: composer test:phar
+        env:
+          CHANGELOG_PHAR_CANDIDATE: ${{ runner.temp }}/phar/changelog
 
   packaging:
     needs: [impact, candidate]
@@ -270,7 +272,7 @@ jobs:
 
       - name: Validate Fresh Local And Global Consumers
         if: needs.impact.outputs.runtime == 'true'
-        run: php tests/Packaging/verify.php
+        run: composer test:packaging
         env:
           CHANGELOG_PACKAGING_DIRECT: '1'
           CHANGELOG_PACKAGING_DEPENDENCIES: ${{ matrix.dependencies }}
@@ -566,9 +568,11 @@ jobs:
           fi
 
   compiled:
-    name: Compiled CLI Matches Qualified Source
+    name: >-
+      ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/changelog/version' &&
+          !inputs.version-pr && 'Manual Source Validation' || 'Compiled CLI Matches Qualified Source' }}
     needs: [candidate, phar-runtime, packaging, component-compatibility, tests, windows]
-    if: always() && !cancelled()
+    if: always()
     runs-on: ubuntu-latest
     outputs:
       artifact: ${{ needs.candidate.outputs.artifact }}
@@ -576,6 +580,7 @@ jobs:
       - name: Require Successful Source And Artifact Qualification
         env:
           CANDIDATE: ${{ needs.candidate.result }}
+          ARTIFACT_ID: ${{ needs.candidate.outputs.artifact }}
           RUNTIME: ${{ needs.phar-runtime.result }}
           PACKAGING: ${{ needs.packaging.result }}
           COMPONENTS: ${{ needs.component-compatibility.result }}
@@ -595,6 +600,7 @@ jobs:
           test "$WINDOWS" = success
           if test "$VERSION_PR" != 0; then
             test "$CANDIDATE" = success
+            [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
             test "$RUNTIME" = success
           else
             test "$CANDIDATE" = skipped
@@ -614,6 +620,9 @@ jobs:
       - name: Require Exact Final Head Parity
         if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/changelog/version' && inputs.version-pr > 0) || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'changelog/version' && github.event.pull_request.head.repo.full_name == github.repository)
         run: cmp "$RUNNER_TEMP/phar/changelog" dist/changelog
+      - name: Reject Cancelled Qualification
+        if: cancelled()
+        run: exit 1
 
   coverage-report:
     name: Line Coverage Report
