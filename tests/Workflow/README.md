@@ -1,26 +1,22 @@
 # Workflow contract fixtures
 
-Run `composer test:workflows` on Linux or macOS with Bash and Node.js. Symfony YAML is
-a development dependency; the distributed CLI does not need it.
+Run `composer test:workflows` or `vendor/bin/phpunit --testsuite workflow`
+from the repository root on Linux or macOS with Bash, Git and Node.js.
+PHPUnit discovers the tests under `FastForward\Changelog\Tests\Workflow`.
 
-The fixture reads the actual reusable workflows, checks their nested inputs and
-permission grants, and executes the actual Bash and GitHub Script guards. It
-injects a synthetic GitHub API client and output collector into the actual inline
-JavaScript, including API failures and stale PR snapshots. Bash cache guards use
-disposable output files and reject any self-hosted daemon operation. No GitHub
+The suite reads the reusable workflows, checks their nested inputs and
+permission grants, and executes their Bash and GitHub Script guards. It
+injects a synthetic GitHub API client and output collector into the inline
+JavaScript to simulate API failures and stale PR snapshots. No GitHub
 request, real credential, consumer installation, tag or release is used.
 
 Cases cover trusted base events, default branch overrides, explicit and resolved
 base SHAs, invalid identities/modes, inert shell metacharacters, operational
 feedback, failed gates, and comments discarded after a PR moves or closes.
 Repository contracts preserve required check names, route PRs through the read-only
-module and trusted events through the facade, and bind image inputs only to
-publication outputs. Lock checks prevent a caller from holding the same group
-as its nested release operation; the public modules own trusted-operation locks.
-The image caller's actual Boolean `if` condition is evaluated with JSON-resolved
-context references in an isolated Node process. Cases reject forged publication
-outputs on ineligible events and mismatched merge SHAs; they do not substitute
-for GitHub's expression engine or the native CodeQL result.
+module and trusted events through the facade, and verify the PHAR qualification
+jobs. Lock checks prevent a caller from holding the same group as its nested
+release operation. The public modules own trusted-operation locks.
 PHP unit tests separately cover validation, exact committed blobs, status writes,
 failure output, policy and bounded Markdown previews.
 
@@ -40,8 +36,8 @@ filters never hide a required context. Coverage uploads run only when coverage d
 The full harness also supplies the actual workflow loader to an adversarial fixture:
 a forged PR helper never executes, first adoption runs all gates, unsupported
 protected modes use full validation, and malformed/missing commit identities fail
-without producing outputs. This protected-base loader scenario requires
-`composer test:workflows`; the direct Node command tests classifier behavior alone.
+without producing outputs. Run the `workflow` suite to include the protected-base
+loader scenario. The direct Node command tests classifier behavior alone.
 
 Ubuntu owns the common quality gates and the unchanged 100% source-line coverage
 threshold. ARM and Windows retain unit and real integration tests without repeating

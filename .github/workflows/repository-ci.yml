@@ -192,7 +192,9 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/phar
       - name: Qualify the same compiled bytes on every supported platform
-        run: php tests/Phar/verify.php "${{ runner.temp }}/phar/changelog"
+        run: composer test:phar
+        env:
+          CHANGELOG_PHAR_CANDIDATE: ${{ runner.temp }}/phar/changelog
 
   packaging:
     needs: [impact, candidate]
@@ -270,7 +272,7 @@ jobs:
 
       - name: Validate Fresh Local And Global Consumers
         if: needs.impact.outputs.runtime == 'true'
-        run: php tests/Packaging/verify.php
+        run: composer test:packaging
         env:
           CHANGELOG_PACKAGING_DIRECT: '1'
           CHANGELOG_PACKAGING_DEPENDENCIES: ${{ matrix.dependencies }}

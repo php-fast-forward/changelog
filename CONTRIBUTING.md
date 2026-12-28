@@ -1,6 +1,6 @@
 # Contributing
 
-Use PHP 8.5 or newer within the Composer constraint and Composer 2. The package
+Use PHP `^8.3` and Composer 2. The package
 owns its development tools; `fast-forward/dev-tools` is unnecessary.
 
 ```sh
@@ -10,7 +10,7 @@ composer check
 
 `composer check` validates metadata and platform requirements, syntax, method
 PHPDoc, the development gates, Rector dry-run, ECS and unit coverage. CI runs
-the same command on Linux and Windows with PHP 8.5. This quality installation
+this command on Ubuntu with PHP 8.5. This quality installation
 disables Composer plugins and does not run a project bootstrap script. The
 separate [documentation build](docs/documentation.md) explicitly prepares the
 permitted phpDocumentor shim plugin; consumers need neither that tool nor its
@@ -34,8 +34,10 @@ Continue using this repository's canonical Changelog skill directly from
 also restores that canonical payload into the ignored skill workspace. There
 is no GitHub source for Changelog here, avoiding duplicate donor names.
 
-Run `composer test:unit` for a focused change. To select a test, use
-`vendor/bin/phpunit --testsuite unit --filter MethodOrClass`. Production tests
+## Run the tests
+
+Run `composer test` or `composer test:unit` for unit tests. To select one, use
+`vendor/bin/phpunit --testsuite unit --filter MethodOrClass`. Unit tests
 mirror the source namespace under `FastForward\Changelog\Tests`. Every test
 MUST document coverage through PHPUnit attributes and exercise observable
 behavior, failures and preservation of state.
@@ -44,20 +46,27 @@ Unit tests MUST replace filesystem, Git, subprocess, network, host configuration
 clock and identification boundaries with doubles. They MUST NOT perform real I/O
 or read HOME. Coverage includes every PHP file in `src/`, including adapters and
 factories; do not remove a production path to make the gate pass. Concrete value
-construction is not an excuse to access external state. Disposable integration,
-packaging and workflow checks belong outside the unit suite, in
-`tests/Integration`, `tests/Packaging` or `tests/Workflow`, with their own opt-in
-configuration and entrypoint when added. `composer quality:verify` is an
-explicit disposable integration check of the quality scripts; its fixtures do
-not count toward production coverage.
+construction is not an excuse to access external state.
+
+Use `vendor/bin/phpunit --list-suites` to see which tests PHPUnit discovers.
+The [validation guide](docs/foundation.md#validation-and-coverage) lists the
+Composer command for each suite. With all prerequisites installed,
+`vendor/bin/phpunit` runs all six together, including
+real Git operations and temporary Composer installations. Read the
+[workflow](tests/Workflow/README.md), [packaging](tests/Packaging/README.md)
+and [PHAR](docs/phar.md) guides first. Keep functional tests in their
+matching `tests/` directories and namespaces. Use disposable fixtures and
+synthetic credentials. Only the unit suite contributes to source coverage.
 
 `composer test:coverage` requires PCOV or Xdebug with coverage enabled. It writes
 Cobertura to `.build/coverage.xml`, Clover to `.build/clover.xml`, an HTML report
-to `.build/coverage/`, and a per-class terminal report. `tests/verify-coverage.php`
+to `.build/coverage/`, and a per-class terminal report. `scripts/verify-coverage.php`
 requires 100% executable
 line coverage for every production file and class and rejects missing,
 malformed or inconsistent evidence. Coverage is evidence of exercised lines;
 review must still judge the assertions and isolation.
+
+## Code quality
 
 Every production method, including constructors and private methods, MUST have
 an explanatory PHPDoc summary. Describe intent, invariants, observable effects,
@@ -79,7 +88,7 @@ composer ecs:fix
 composer check
 ```
 
-Rector targets PHP 8.5 explicitly and includes incremental code quality, dead
+Rector targets PHP 8.3 explicitly and includes incremental code quality, dead
 code and native type declaration rules. ECS uses PER Coding Style with ordered
 imports and conservative PHPDoc whitespace fixes. Neither tool removes useful
 contract descriptions. Inspect every autofix, especially public API changes and
