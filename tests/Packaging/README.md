@@ -1,35 +1,34 @@
 # Composer packaging checks
 
-Run the actual local and global Composer installations in disposable consumers:
+Composer exposes the compiled PHP archive (PHAR) at `dist/changelog` through
+`vendor/bin/changelog`. The six public composite Actions run the same file.
+To use the PHP service classes, [work from a development checkout](../../docs/adoption.md#development-only-php-services).
+
+## Run the checks
+
+From the repository root, run the local and global Composer installation tests
+in disposable projects. Use PHP `^8.3` with Phar and zlib, Composer 2, Git,
+tar and RTK on `PATH`.
 
 ```sh
-rtk proxy php tests/Packaging/verify.php
+composer test:packaging
+CHANGELOG_PACKAGING_DEPENDENCIES=lowest composer test:packaging
 ```
 
-The harness requires PHP 8.5, Composer 2, Git, tar and RTK on `PATH` for local runs.
-The dedicated CI job sets `CHANGELOG_PACKAGING_DIRECT=1` to execute its structured
-arguments directly on the disposable runner, without an RTK prerequisite. Composer may
-download the package's public runtime dependencies. It exports the current
-tracked and unignored source into a synthetic Git repository, creates an archive
-using the candidate `.gitattributes`, then extracts that archive as the package
-for a Composer path repository with `symlink: false` and an explicit synthetic `0.6.0`
-version. Both installs disable development dependencies, plugins and scripts,
-and must mirror the archive payload exactly. Checkout dependencies and caches
-never enter that payload.
-
-The package keeps its source and PHP API alongside `dist/changelog`; Composer's
-binary proxy executes the compiled CLI. The source entrypoint is exercised
-separately when injecting an API/provider failure, while the PHAR must remain
-independent of that modified external source. CI may set
-`CHANGELOG_PHAR_CANDIDATE` to its freshly built artifact: only the disposable
-archive-source copy receives those bytes, so complete packaging can qualify a
-candidate before the guarded CI writer refreshes the tracked executable.
-
-`CHANGELOG_PACKAGING_DEPENDENCIES=highest` is the default fresh resolution.
-Set it to `lowest` to exercise the minimum stable runtime dependency graph with
+The default `highest` mode runs `composer install`. The second command uses
 `composer update --prefer-lowest --prefer-stable` in both disposable installations.
-The development checkout keeps its lock; neither mode updates that file. CI runs
-both bounds on the supported PHP 8.5 runtime.
+Both modes leave the checkout's lock file untouched. CI runs both on PHP 8.3
+with `CHANGELOG_PACKAGING_DIRECT=1` to run the fixture commands without RTK.
+
+The [fixture](verify.php) copies tracked and unignored files into a temporary
+Git repository and creates an archive using [`.gitattributes`](../../.gitattributes).
+Composer installs the extracted archive as a path repository with
+`symlink: false` and a synthetic version of `0.6.0`. Each installation must
+match the archive exactly. Development dependencies, plugins and scripts
+are disabled.
+
+Set `CHANGELOG_PHAR_CANDIDATE` to a regular file to exercise a different
+[compiled CLI](../../docs/phar.md). Only the temporary copy receives those bytes.
 
 Each run provides its own process environment, HOME, Composer homes/cache, Git
 identity and consumer repositories. It does not change the user's global
@@ -38,22 +37,21 @@ base points to a reserved `.invalid` domain. No GitHub operation is requested.
 Synthetic Git tags and an applied version transaction exist only in the
 temporary consumer repositories.
 
-The checks cover:
+## What the tests verify
 
-- A synthetic Git archive retaining exactly the six public Docker Action
-  metadata files under `.github`, their shared root Docker build context and
-  every canonical skill file byte for byte. Repository workflows, templates,
-  funding and internal Action helpers stay out of that archive, as do host
-  configuration and development files.
+- Under `.github/` the archive contains exactly six public `action.yml` files.
+  Each Action directory resolves `../../../dist/changelog` to the packaged PHAR.
+  The fixture compares the Action metadata, PHAR, Composer manifest and lock,
+  license and all resources byte for byte. The archive excludes `src/`, `bin/`,
+  scripts, tests, docs and generated agent directories.
 - The shipped PHP contribution example with success, missing input, collision
   and I/O failure, plus the skill's inline CLI commands and read-only preview.
-- The runtime dependency graph and native local/global Composer proxies, including
-  a nested autoloader that must not override Composer's selected autoloader.
-- A synthetic autoload warning retained on stderr while machine output remains a
-  single JSON object, even when PHP initially enables display_errors on stdout.
-- All eight contributor/maintainer commands and the `github` automation entrypoint,
-  lazy help/list metadata and failure isolation for a
-  deliberately broken selected command.
+- Composer installs only `fast-forward/changelog`. The PHAR embeds its libraries
+  and keeps the PHP service classes private. The fixture checks that the CLI
+  preserves its installed version and ignores a nested autoloader, the consumer's
+  autoloader and an external service provider that would throw if executed.
+- Both Composer proxies list the public commands and display help for the
+  contributor, maintenance, `install` and `github` commands.
 - Consumer working-directory behavior, fragment-only defaults, ignored implicit
   PHP configuration, collision rejection and opt-in scoped commits that preserve
   unrelated staged and unstaged work.
@@ -77,8 +75,8 @@ These integration checks live outside the unit suite and its source coverage
 gate. Unit tests continue to replace filesystem, process, network and environment
 collaborators with doubles.
 
-Archive checks do not execute GitHub's remote Action downloader or build an
-image. A native Linux smoke must separately reference the reviewed commit as
+Archive checks do not exercise GitHub's remote Action downloader. A separate
+Linux smoke test must reference the reviewed commit as
 `php-fast-forward/changelog/.github/actions/check@<reviewed-sha>`, validate the
 exact PR checkout and retain its run evidence. Local Action invocation after a
 Git checkout exercises a different distribution path.
