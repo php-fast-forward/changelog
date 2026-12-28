@@ -640,15 +640,18 @@ foreach ([$check['jobs']['changelog'], $feedback['jobs']['status'], $fragment, $
 }
 $publicationScope = workflowStep($publicationJob, 'Validate The Trusted Workflow And Consumer Path');
 $publicationInputs = workflowStep($publicationJob, 'Check Out Publication Inputs');
+$filteredTarget = workflowStep($publicationJob, 'Verify Filtered Publication Target');
 $publicationHistory = workflowStep($publicationJob, 'Verify Local Publication History');
 $publicationFull = workflowStep($publicationJob, 'Check Out Complete Consumer Data');
+$verifiedCheckout = workflowStep($publicationJob, 'Verify Publication Checkout');
 $publish = workflowStep($publicationJob, 'Run The Shared Publish Action');
 verifyWorkflow(
     14 === $publicationInputs['timeout-minutes'] && 1 === $publicationHistory['timeout-minutes']
         && 15 === $publicationFull['timeout-minutes']
-        && ! ($publicationInputs['continue-on-error'] ?? false)
-        && ! ($publicationHistory['continue-on-error'] ?? false)
-        && ! ($publicationFull['continue-on-error'] ?? false)
+        && [$publicationInputs, $publicationHistory] === array_values(array_filter(
+            $publicationJob['steps'],
+            static fn(array $step): bool => $step['continue-on-error'] ?? false,
+        ))
         && $publicationJob['timeout-minutes'] === (
             "\${{ inputs.source == 'tags' && inputs.base-ref == 'HEAD'"
             . " && inputs.template == 'keep-a-changelog' && inputs.generated-files == '[]'"
@@ -656,7 +659,27 @@ verifyWorkflow(
             . " && inputs.changelog-file == 'CHANGELOG.md'"
             . ' && (inputs.repository || github.repository) == github.repository && 30 || 15 }}'
         ),
-    'Only candidates for two checkouts can reserve another 15 minutes. Step timeouts must still fail the job.',
+    'Only candidates for two checkouts can reserve another 15 minutes. Only the optimizations may recover.',
+);
+++$assertions;
+verifyWorkflow(
+    [$publicationInputs, $filteredTarget, $publicationHistory, $publicationFull, $verifiedCheckout, $publish]
+        === array_slice($publicationJob['steps'], -6)
+        && ! isset($verifiedCheckout['if']) && ! isset($publish['if'])
+        && 'verified' === $verifiedCheckout['id']
+        && 'full' === $publicationFull['id']
+        && 'publish-inputs' === $filteredTarget['working-directory']
+        && '${{ inputs.target-sha }}' === $filteredTarget['env']['FF_TARGET']
+        && '${{ inputs.target-sha }}' === $verifiedCheckout['env']['FF_TARGET']
+        && '${{ steps.limited.outcome }}' === $verifiedCheckout['env']['FF_LIMITED']
+        && '${{ steps.history.outcome }}' === $verifiedCheckout['env']['FF_HISTORY']
+        && '${{ steps.history.outputs.complete }}' === $verifiedCheckout['env']['FF_COMPLETE']
+        && '${{ steps.full.outcome }}' === $verifiedCheckout['env']['FF_FULL']
+        && 'none' === $filteredTarget['env']['GIT_ALLOW_PROTOCOL']
+        && 'none' === $verifiedCheckout['env']['GIT_ALLOW_PROTOCOL']
+        && '1' === $filteredTarget['env']['GIT_NO_LAZY_FETCH']
+        && '1' === $verifiedCheckout['env']['GIT_NO_LAZY_FETCH'],
+    'A target mismatch must stop publication independently of any optional step or its partial outputs.',
 );
 ++$assertions;
 verifyWorkflow(
@@ -676,25 +699,25 @@ verifyWorkflow(
         && false === $publicationInputs['with']['sparse-checkout-cone-mode']
         && "/.changelog\n/CHANGELOG.md" === $publicationInputs['with']['sparse-checkout']
         && "steps.scope.outputs.limited == 'true'" === $publicationInputs['if']
-        && $publicationInputs['if'] === $publicationHistory['if']
+        && "steps.limited.outcome == 'success'" === $filteredTarget['if']
+        && $filteredTarget['if'] === $publicationHistory['if']
         && 'publish-inputs' === $publicationInputs['with']['path']
         && 'publish-inputs' === $publicationHistory['working-directory']
-        && '${{ inputs.target-sha }}' === $publicationHistory['env']['FF_TARGET']
         && '${{ inputs.target-sha }}' === $publicationInputs['with']['ref']
         && '${{ inputs.target-sha }}' === $publicationFull['with']['ref']
         && 'none' === $publicationHistory['env']['GIT_ALLOW_PROTOCOL']
         && '1' === $publicationHistory['env']['GIT_NO_LAZY_FETCH']
         && '1' === $publish['env']['GIT_NO_LAZY_FETCH']
-        && "steps.history.outputs.complete != 'true'" === $publicationFull['if']
+        && $publicationFull['if'] === (
+            "success() && !cancelled() && (steps.limited.outcome != 'success'"
+            . " || steps.history.outcome != 'success' || steps.history.outputs.complete != 'true')"
+        )
         && 'publish-full' === $publicationFull['with']['path']
         && ! isset($publicationFull['with']['filter']) && ! isset($publicationFull['with']['sparse-checkout'])
         && 0 === $publicationFull['with']['fetch-depth'] && false === $publicationFull['with']['persist-credentials']
         && '${{ steps.auth.outputs.token }}' === $publicationInputs['with']['token']
         && $publicationInputs['with']['token'] === $publicationFull['with']['token']
-        && str_contains(
-            $publish['with']['working-directory'],
-            "steps.history.outputs.complete == 'true' && 'publish-inputs' || 'publish-full'",
-        ),
+        && '${{ steps.verified.outputs.checkout }}/${{ inputs.working-directory }}' === $publish['with']['working-directory'],
     'Publication must verify local evidence offline or check out the exact same merge in a separate directory.',
 );
 ++$assertions;
@@ -853,7 +876,10 @@ try {
         );
         ++$assertions;
     }
-    foreach ([['FF_WORKING_DIRECTORY' => 'lib'], ['FF_TARGET_SHA' => str_repeat('d', 40)]] as $invalid) {
+    foreach ([
+        ['FF_WORKING_DIRECTORY' => 'lib'], ['FF_TARGET_SHA' => str_repeat('d', 40)],
+        ['FF_TARGET_SHA' => 'HEAD', 'FF_EVENT_TARGET' => 'HEAD'],
+    ] as $invalid) {
         verifyWorkflow(
             '' === workflowGuard($publicationScope['run'], $directory, $invalid + $publicationContext, 1),
             'An invalid publication context must fail before checkout selection.',
@@ -881,7 +907,7 @@ try {
             git -C source -c user.name=Fixture -c user.email=test@example.org commit -qm consume
             git -C source rev-parse HEAD > "$GITHUB_OUTPUT"
             git clone -q --no-local --no-checkout --filter=blob:limit=65536 source filtered
-            git clone -q --no-local --no-checkout --filter="$PUBLISH_FILTER" source publication
+            git clone -q --no-local --no-checkout --filter="$PUBLISH_FILTER" source publish-inputs
             BASH, $fixture, [
             'SIZE' => (string) $size, 'CENTRAL_SIZE' => (string) $centralSize,
             'PUBLISH_FILTER' => $publicationInputs['with']['filter'], 'GIT_ALLOW_PROTOCOL' => 'file',
@@ -898,10 +924,16 @@ try {
             [...$history['env'], 'FF_BASE' => str_repeat('a', 40)],
             1,
         );
+        workflowGuard(
+            $filteredTarget['run'],
+            $fixture . '/publish-inputs',
+            [...$filteredTarget['env'], 'FF_TARGET' => $base],
+            0,
+        );
         $publicationResult = workflowGuard(
             $publicationHistory['run'],
-            $fixture . '/publication',
-            [...$publicationHistory['env'], 'FF_TARGET' => $base],
+            $fixture . '/publish-inputs',
+            $publicationHistory['env'],
             0,
         );
         verifyWorkflow(
@@ -909,12 +941,39 @@ try {
             'Publication needs both historical inputs but not unrelated large blobs.',
         );
         workflowGuard(
-            $publicationHistory['run'],
-            $fixture . '/publication',
-            [...$publicationHistory['env'], 'FF_TARGET' => str_repeat('a', 40)],
+            $filteredTarget['run'],
+            $fixture . '/publish-inputs',
+            [...$filteredTarget['env'], 'FF_TARGET' => str_repeat('a', 40)],
             1,
         );
-        $assertions += 4;
+        $assertions += 5;
+    }
+
+    // Reuse a complete history. The original repository stands in for an independent complete checkout.
+    $fixture = $directory . '/history-128-300000';
+    $base = trim(workflowGuard('git -C source rev-parse HEAD > "$GITHUB_OUTPUT"', $fixture, [], 0));
+    $filesystem->rename($fixture . '/source', $fixture . '/publish-full');
+    foreach ([
+        ['success', 'success', 'true', 'skipped', 'publish-inputs'],
+        ['skipped', 'skipped', '', 'success', 'publish-full'],
+        ['failure', 'skipped', '', 'success', 'publish-full'],
+        ['success', 'failure', 'true', 'success', 'publish-full'],
+        ['success', 'success', '', 'success', 'publish-full'],
+        ['success', 'failure', 'true', 'skipped', null],
+        ['failure', 'skipped', '', 'failure', null],
+        ['success', 'success', 'true', 'failure', null],
+    ] as [$fetch, $walk, $completeOutput, $full, $expected]) {
+        $signals = [
+            ...$verifiedCheckout['env'], 'FF_TARGET' => $base, 'FF_LIMITED' => $fetch,
+            'FF_HISTORY' => $walk, 'FF_COMPLETE' => $completeOutput, 'FF_FULL' => $full,
+        ];
+        $selected = workflowGuard($verifiedCheckout['run'], $fixture, $signals, null === $expected ? 1 : 0);
+        verifyWorkflow(
+            (null === $expected ? '' : 'checkout=' . $expected) === trim($selected),
+            'A failed step must not select its partial checkout or history output.',
+        );
+        workflowGuard($verifiedCheckout['run'], $fixture, ['FF_TARGET' => str_repeat('a', 40)] + $signals, 1);
+        $assertions += 2;
     }
 
     // Execute each real composite shell body with inert inputs and a PHP argv double.

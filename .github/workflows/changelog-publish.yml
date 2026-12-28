@@ -242,6 +242,7 @@ jobs:
           if [[ "$FF_EVENT_NAME" != pull_request_target \
               || "$FF_EVENT_ACTION" != closed \
               || "$FF_EVENT_MERGED" != true \
+              || ! "$FF_TARGET_SHA" =~ ^[a-f0-9]{40}$ \
               || "$FF_PR_NUMBER" != "$FF_EVENT_PR" \
               || "$FF_HEAD_SHA" != "$FF_EVENT_HEAD" \
               || "$FF_TARGET_SHA" != "$FF_EVENT_TARGET" \
@@ -289,6 +290,7 @@ jobs:
         id: limited
         if: steps.scope.outputs.limited == 'true'
         timeout-minutes: 14
+        continue-on-error: true
         uses: actions/checkout@v7.0.1
         with:
           repository: ${{ inputs.repository || github.repository }}
@@ -304,10 +306,8 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      - name: Verify Local Publication History
-        id: history
-        if: steps.scope.outputs.limited == 'true'
-        timeout-minutes: 1
+      - name: Verify Filtered Publication Target
+        if: steps.limited.outcome == 'success'
         shell: bash
         working-directory: publish-inputs
         env:
@@ -316,7 +316,20 @@ jobs:
           GIT_NO_LAZY_FETCH: '1'
         run: |
           set -euo pipefail
-          [[ "$FF_TARGET" =~ ^[a-f0-9]{40}$ && "$(git rev-parse HEAD)" == "$FF_TARGET" ]]
+          [[ -d .git && ! -L .git && "$(git rev-parse HEAD)" == "$FF_TARGET" ]]
+
+      - name: Verify Local Publication History
+        id: history
+        if: steps.limited.outcome == 'success'
+        timeout-minutes: 1
+        continue-on-error: true
+        shell: bash
+        working-directory: publish-inputs
+        env:
+          GIT_ALLOW_PROTOCOL: none
+          GIT_NO_LAZY_FETCH: '1'
+        run: |
+          set -euo pipefail
           # The signed base and deleted notes can predate both the target and its first parent.
           if git rev-list --objects --no-object-names --full-history --missing=print --all HEAD -- .changelog CHANGELOG.md |
               awk '/^\?/ { missing = 1 } END { exit missing }'; then
@@ -324,7 +337,10 @@ jobs:
           fi
 
       - name: Check Out Complete Consumer Data
-        if: steps.history.outputs.complete != 'true'
+        id: full
+        if: >-
+          success() && !cancelled() &&
+          (steps.limited.outcome != 'success' || steps.history.outcome != 'success' || steps.history.outputs.complete != 'true')
         timeout-minutes: 15
         uses: actions/checkout@v7.0.1
         with:
@@ -336,13 +352,38 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Verify Publication Checkout
+        id: verified
+        shell: bash
+        env:
+          FF_LIMITED: ${{ steps.limited.outcome }}
+          FF_HISTORY: ${{ steps.history.outcome }}
+          FF_COMPLETE: ${{ steps.history.outputs.complete }}
+          FF_FULL: ${{ steps.full.outcome }}
+          FF_TARGET: ${{ inputs.target-sha }}
+          GIT_ALLOW_PROTOCOL: none
+          GIT_NO_LAZY_FETCH: '1'
+        run: |
+          set -euo pipefail
+          # A timed-out step can leave files or outputs. Only successful steps can select them.
+          if [[ "$FF_LIMITED" == success && "$FF_HISTORY" == success && "$FF_COMPLETE" == true ]]; then
+            [[ "$FF_FULL" == skipped ]]
+            checkout=publish-inputs
+          else
+            [[ "$FF_FULL" == success ]]
+            checkout=publish-full
+          fi
+          [[ ! -L "$checkout" && -d "$checkout/.git" && ! -L "$checkout/.git" ]]
+          [[ "$(git -C "$checkout" rev-parse HEAD)" == "$FF_TARGET" ]]
+          echo "checkout=$checkout" >> "$GITHUB_OUTPUT"
+
       - name: Run The Shared Publish Action
         id: operation
         uses: ./.changelog-runtime/.github/actions/publish
         env:
           GIT_NO_LAZY_FETCH: '1'
         with:
-          working-directory: ${{ steps.history.outputs.complete == 'true' && 'publish-inputs' || 'publish-full' }}/${{ inputs.working-directory }}
+          working-directory: ${{ steps.verified.outputs.checkout }}/${{ inputs.working-directory }}
           fragment-directory: ${{ inputs.fragment-directory }}
           changelog-file: ${{ inputs.changelog-file }}
           locale: ${{ inputs.locale }}
