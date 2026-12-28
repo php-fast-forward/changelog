@@ -198,11 +198,10 @@ final class WorkflowContractTest extends WorkflowTestCase
                 'Previous internal workflows must not compete with the single repository caller: ' . $retired,
             );
         }
-        self::assertCount(
-            13,
-            glob($root . '/.github/workflows/*.yml'),
-            'The seven public contracts and six repository workflows must remain distinct.',
-        );
+        self::assertCount(14, preg_grep('/\.ya?ml\z/', scandir($root . '/.github/workflows')));
+        self::assertCount(7, glob($root . '/.github/workflows/changelog*.yml'));
+        self::assertCount(7, glob($root . '/.github/workflows/repository-*.yml'));
+        self::assertSame(['workflow_dispatch'], array_keys(self::workflow('repository-app-check')['on']));
     }
 
     /** Checks that the facade reports the version, tag and commit from publication. */

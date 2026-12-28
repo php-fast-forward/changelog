@@ -47,6 +47,7 @@ contracts. These names distinguish ownership without changing consumer paths.
 
 | Repository workflow | Trigger and purpose |
 | --- | --- |
+| [`repository-app-check.yml`](https://github.com/php-fast-forward/changelog/blob/main/.github/workflows/repository-app-check.yml) | The [Changelog App](github-app-validation.md) dispatches a job ID for a selected public repository. The central runner validates the PR and the App reports the result on the consumer commit. |
 | [`repository-ci.yml`](https://github.com/php-fast-forward/changelog/blob/main/.github/workflows/repository-ci.yml) | PR, push and manual checks for this package: quality, tests, coverage and installed-runtime fixtures. |
 | [`repository-action.yml`](https://github.com/php-fast-forward/changelog/blob/main/.github/workflows/repository-action.yml) | PR-only smoke of the tracked PHAR through the actual composite Action, with read-only permissions and PR cache scope. Managed version approval additionally requires final-head compiled parity. |
 | [`repository-documentation.yml`](https://github.com/php-fast-forward/changelog/blob/main/.github/workflows/repository-documentation.yml) | Read-only PR, push and manual builds of Markdown guides and the phpDocumentor API; uploads a site artifact without publishing Pages or Wiki. |

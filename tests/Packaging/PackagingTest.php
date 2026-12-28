@@ -25,7 +25,7 @@ final class PackagingTest extends TestCase
         $archive = $fixture->archive();
         $package = $fixture->root . '/package';
         $entries = preg_split('/\R/', trim($fixture->run(['tar', '-tf', $archive])['stdout']));
-        foreach (['.agents/', '.claude/', 'scripts/', 'tests/', 'docs/', 'src/', 'bin/'] as $excluded) {
+        foreach (['.agents/', '.claude/', 'scripts/', 'tests/', 'worker/', 'docs/', 'src/', 'bin/'] as $excluded) {
             $leaks = array_filter($entries, static fn(string $file): bool => str_starts_with($file, $excluded));
             self::assertSame([], $leaks, $excluded);
         }
