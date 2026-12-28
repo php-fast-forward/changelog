@@ -194,7 +194,7 @@ jobs:
       locale: ${{ inputs.locale }}
       tag-prefix: ${{ inputs.tag-prefix }}
       source: ${{ inputs.source }}
-    secrets:
+    secrets: &automation-secrets
       token: ${{ secrets.token }}
       app-private-key: ${{ secrets.app-private-key }}
 
@@ -204,7 +204,7 @@ jobs:
     if: >-
       !cancelled() && github.event_name == 'pull_request_target' && github.event.action != 'closed' &&
       github.base_ref == (inputs.base-branch || github.event.repository.default_branch)
-    permissions:
+    permissions: &pr-status-permissions
       contents: read
       pull-requests: write
       issues: read
@@ -230,9 +230,7 @@ jobs:
       waiver-label: ${{ inputs.waiver-label }}
       maintenance-label: ${{ inputs.maintenance-label }}
       comment-mode: ${{ inputs.comment-mode }}
-    secrets:
-      token: ${{ secrets.token }}
-      app-private-key: ${{ secrets.app-private-key }}
+    secrets: *automation-secrets
 
   version:
     name: Prepare Version PR
@@ -261,9 +259,7 @@ jobs:
       generated-files: ${{ inputs.generated-files }}
       resolve-pull-requests: ${{ inputs.resolve-pull-requests }}
       dry-run: ${{ inputs.dry-run }}
-    secrets:
-      token: ${{ secrets.token }}
-      app-private-key: ${{ secrets.app-private-key }}
+    secrets: *automation-secrets
 
   validate-version:
     name: Validate Generated Version Head
@@ -271,11 +267,7 @@ jobs:
     if: >-
       needs.version.result == 'success' && !inputs.dry-run &&
       needs.version.outputs.pull-request != '' && needs.version.outputs.head-sha != ''
-    permissions:
-      contents: read
-      pull-requests: write
-      issues: read
-      statuses: write
+    permissions: *pr-status-permissions
     uses: ./.github/workflows/changelog-pr-status.yml
     with:
       app-client-id: ${{ inputs.app-client-id }}
@@ -295,9 +287,7 @@ jobs:
       waiver-label: ${{ inputs.waiver-label }}
       maintenance-label: ${{ inputs.maintenance-label }}
       comment-mode: ${{ inputs.comment-mode }}
-    secrets:
-      token: ${{ secrets.token }}
-      app-private-key: ${{ secrets.app-private-key }}
+    secrets: *automation-secrets
 
   publish:
     name: Publish Approved Consolidation
