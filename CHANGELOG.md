@@ -43,6 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixes a redirect setting that stopped the Cloudflare Worker before its first GitHub API request and prevented pull request checks from starting. ([#177](https://github.com/php-fast-forward/changelog/pull/177))
 - Fixes Composer PSR-4 warnings when loading the workflow test fixtures. ([#153](https://github.com/php-fast-forward/changelog/pull/153), [#141](https://github.com/php-fast-forward/changelog/issues/141))
 
+### Security
+
+- Updates the WebSocket library used by the Worker's local development and test tools to `ws` 8.23.4. ([#190](https://github.com/php-fast-forward/changelog/pull/190))
+
 ## [0.8.0] - 2026-12-28
 
 ### Added
