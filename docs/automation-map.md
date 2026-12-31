@@ -156,13 +156,21 @@ the reusable workflows:
 | [`history`](https://github.com/php-fast-forward/changelog/blob/main/.github/actions/history/action.yml) | Prepare reviewed history maintenance. |
 
 These composite Actions provision PHP and execute the same packaged PHAR.
-Advanced callers can compose them directly with the required trusted checkout,
-permissions and event evidence. The lifecycle supplies that orchestration for
+Advanced callers can compose them directly with the required consumer data checkout,
+permissions and event evidence. Public action subpaths share the repository's
+selected release tag; no separate image publication is needed. Reusables use
+`$/` to resolve the actions at their own exact revision, without checking out
+the runtime. This requires GitHub.com and runner 2.336.0 or newer.
+The lifecycle supplies that orchestration for
 ordinary adoption.
 [`github-auth`](https://github.com/php-fast-forward/changelog/blob/main/.github/actions/github-auth/action.yml) is the internal
 authentication helper used only from the trusted runtime. It selects the
 default/custom token or creates a repository-scoped App token inside the job;
 it does not expose tokens as workflow outputs or alter PR-head permissions.
+The internal `checkout-scope`, `pr-comparison` and `dependabot-dispatch` actions load the existing
+trusted scripts through `github.action_path`, independently of the consumer
+workspace. Their action metadata, the authentication helper and those three
+scripts are included in the shared distribution archive.
 
 Runtime code and action implementations stay in their current paths. Resources
 hold consumer examples and the [published skill](https://github.com/php-fast-forward/changelog/blob/main/resources/skills/fast-forward-changelog/SKILL.md),

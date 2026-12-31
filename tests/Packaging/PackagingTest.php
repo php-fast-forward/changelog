@@ -50,9 +50,14 @@ final class PackagingTest extends TestCase
             static fn(string $file): bool => str_starts_with($file, '.github/') && !str_ends_with($file, '/'),
         ));
         sort($github, SORT_STRING);
-        self::assertSame($actions, $github);
+        $githubFiles = [...$actions, '.github/actions/checkout-scope/action.yml',
+            '.github/actions/dependabot-dispatch/action.yml', '.github/actions/github-auth/action.yml',
+            '.github/actions/pr-comparison/action.yml', '.github/scripts/dependabot-dispatch.cjs',
+            '.github/scripts/pr-checkout.cjs', '.github/scripts/pr-objects.cjs'];
+        sort($githubFiles, SORT_STRING);
+        self::assertSame($githubFiles, $github);
 
-        $files = [...$actions, 'composer.json', 'composer.lock', 'LICENSE', 'dist/changelog'];
+        $files = [...$githubFiles, 'composer.json', 'composer.lock', 'LICENSE', 'dist/changelog'];
         foreach (array_keys($fixture->snapshot($fixture->source . '/resources')) as $file) {
             $files[] = 'resources/' . $file;
         }
@@ -68,6 +73,14 @@ final class PackagingTest extends TestCase
                 realpath($package . '/dist/changelog'),
                 realpath(dirname($package . '/' . $action) . '/../../../dist/changelog'),
                 $action,
+            );
+        }
+        foreach (['checkout-scope' => 'pr-checkout', 'dependabot-dispatch' => 'dependabot-dispatch',
+            'pr-comparison' => 'pr-objects'] as $action => $script) {
+            self::assertSame(
+                realpath($package . '/.github/scripts/' . $script . '.cjs'),
+                realpath($package . '/.github/actions/' . $action . '/../../scripts/' . $script . '.cjs'),
+                'Downloaded helper actions must find their trusted scripts outside the consumer workspace.',
             );
         }
         $skill = 'resources/skills/fast-forward-changelog';

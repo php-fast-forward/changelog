@@ -187,18 +187,9 @@ jobs:
             core.setOutput('base', base);
             if (versionHead) core.setOutput('version-head', 'true');
 
-      - name: Check Out The Called Workflow Runtime
-        uses: actions/checkout@v7.0.1
-        with: &runtime-checkout
-          repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
-          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
-          path: .changelog-runtime
-          fetch-depth: 1
-          persist-credentials: false
-
       - name: Authenticate Trusted GitHub Operations
         id: auth
-        uses: ./.changelog-runtime/.github/actions/github-auth
+        uses: $/.github/actions/github-auth
         with:
           app-client-id: ${{ inputs.app-client-id }}
           app-private-key: ${{ secrets.app-private-key }}
@@ -211,7 +202,7 @@ jobs:
 
       - name: Select Consumer Checkout
         id: scope
-        uses: actions/github-script@v9.0.0
+        uses: $/.github/actions/checkout-scope
         env:
           FF_OPERATION: pr-status
           FF_REPOSITORY: ${{ github.repository }}
@@ -222,12 +213,6 @@ jobs:
           FF_HEAD: ${{ inputs.head-sha }}
           FF_BASE: ${{ steps.snapshot.outputs.base }}
           FF_VERSION_HEAD: ${{ steps.snapshot.outputs.version-head }}
-        with:
-          result-encoding: string
-          script: |
-            const { checkoutPaths } = require('./.changelog-runtime/.github/scripts/pr-checkout.cjs');
-            return await checkoutPaths({ github, context, core });
-
       - name: Check Out Consumer Data Without Executing It
         uses: actions/checkout@v7.0.1
         with:
@@ -246,19 +231,15 @@ jobs:
 
       - name: Prepare Offline PR Comparison
         if: steps.scope.outputs.prepare-diff == 'true'
-        uses: actions/github-script@v9.0.0
+        uses: $/.github/actions/pr-comparison
         env:
           FF_BASE: ${{ steps.snapshot.outputs.base }}
           FF_HEAD: ${{ inputs.head-sha }}
           FF_TOKEN: ${{ steps.auth.outputs.token }}
-        with:
-          script: |
-            require('./.changelog-runtime/.github/scripts/pr-objects.cjs').prepare({ context, core });
-
       - name: Validate And Render Feedback, Including Failed Contributions
         id: operation
         continue-on-error: true
-        uses: ./.changelog-runtime/.github/actions/pr-status
+        uses: $/.github/actions/pr-status
         env:
           GIT_NO_LAZY_FETCH: '1'
         with:
@@ -296,7 +277,6 @@ jobs:
     runs-on: ${{ fromJSON(inputs.runs-on) }}
     timeout-minutes: 5
     permissions:
-      contents: read
       pull-requests: write
     steps:
 
@@ -327,15 +307,10 @@ jobs:
               core.setOutput('current', 'true');
             }
 
-      - name: Check Out The Called Workflow Runtime
-        if: &current-snapshot steps.fresh.outputs.current == 'true'
-        uses: actions/checkout@v7.0.1
-        with: *runtime-checkout
-
       - name: Authenticate Trusted GitHub Operations
         id: auth
-        if: *current-snapshot
-        uses: ./.changelog-runtime/.github/actions/github-auth
+        if: &current-snapshot steps.fresh.outputs.current == 'true'
+        uses: $/.github/actions/github-auth
         with:
           app-client-id: ${{ inputs.app-client-id }}
           app-private-key: ${{ secrets.app-private-key }}

@@ -1,0 +1,12 @@
+name: Prepare Offline Changelog PR Comparison
+description: Prepare bounded local Git evidence using the helper from this action's exact revision.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/github-script@v9.0.0
+      env:
+        FF_PR_OBJECTS_SCRIPT: ${{ github.action_path }}/../../scripts/pr-objects.cjs
+      with:
+        script: |
+          require(process.env.FF_PR_OBJECTS_SCRIPT).prepare({ context, core });

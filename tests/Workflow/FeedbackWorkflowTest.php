@@ -17,14 +17,14 @@ final class FeedbackWorkflowTest extends WorkflowGuardTestCase
         $feedback = self::workflow('changelog-pr-status');
 
         foreach ($feedback['jobs']['status']['steps'] as $step) {
-            if (! str_starts_with($step['uses'] ?? '', './.changelog-runtime/.github/actions/')) {
+            if (! str_starts_with($step['uses'] ?? '', '$/.github/actions/')) {
                 continue;
             }
-            $action = Yaml::parseFile($root . str_replace('./.changelog-runtime', '', $step['uses']) . '/action.yml');
+            $action = Yaml::parseFile($root . substr($step['uses'], 1) . '/action.yml');
             $provided = $step['with'] ?? [];
-            $unknown = array_diff(array_keys($provided), array_keys($action['inputs']));
+            $unknown = array_diff(array_keys($provided), array_keys($action['inputs'] ?? []));
             self::assertTrue([] === $unknown, 'Feedback uses an unknown action input.');
-            foreach ($action['inputs'] as $key => $input) {
+            foreach ($action['inputs'] ?? [] as $key => $input) {
                 self::assertTrue(
                     ! ($input['required'] ?? false) || array_key_exists((string) $key, $provided),
                     'Feedback omits a required action input.',

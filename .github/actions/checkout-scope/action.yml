@@ -1,0 +1,23 @@
+name: Select Changelog Consumer Checkout
+description: Select consumer data paths using the helper from this action's exact revision.
+
+outputs:
+  result:
+    description: Sparse checkout patterns, or an empty string for a complete checkout.
+    value: ${{ steps.scope.outputs.result }}
+  prepare-diff:
+    description: Whether the checked-out PR comparison needs bounded local Git evidence.
+    value: ${{ steps.scope.outputs.prepare-diff }}
+
+runs:
+  using: composite
+  steps:
+    - id: scope
+      uses: actions/github-script@v9.0.0
+      env:
+        FF_CHECKOUT_SCRIPT: ${{ github.action_path }}/../../scripts/pr-checkout.cjs
+      with:
+        result-encoding: string
+        script: |
+          const { checkoutPaths } = require(process.env.FF_CHECKOUT_SCRIPT);
+          return await checkoutPaths({ github, context, core });

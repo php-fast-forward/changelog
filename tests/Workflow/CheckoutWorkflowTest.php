@@ -31,13 +31,9 @@ final class CheckoutWorkflowTest extends WorkflowGuardTestCase
                 },
             );
             $order = array_flip(array_column($job['steps'], 'name'));
-            $runtimeStep = self::step($job, 'Check Out The Called Workflow Runtime');
             self::assertTrue(
-                'actions/github-script@v9.0.0' === $selector['uses']
-                    && 'string' === $selector['with']['result-encoding']
-                    && str_contains($selector['with']['script'], './.changelog-runtime/.github/scripts/pr-checkout.cjs')
-                    && '${{ fromJSON(toJSON(job)).workflow_sha }}' === $runtimeStep['with']['ref']
-                    && $order[$runtimeStep['name']] < $order[$selector['name']]
+                '$/.github/actions/checkout-scope' === $selector['uses']
+                    && ! str_contains(json_encode($job), '.changelog-runtime')
                     && $order[$selector['name']] < $order[$checkout['name']]
                     && 0 === $checkout['with']['fetch-depth']
                     && false === $checkout['with']['persist-credentials']
@@ -63,12 +59,27 @@ final class CheckoutWorkflowTest extends WorkflowGuardTestCase
             $order = array_flip(array_column($job['steps'], 'name'));
             self::assertLessThan($order[$prepare['name']], $order[$checkout['name']]);
             self::assertLessThan($order[$action['name']], $order[$prepare['name']]);
-            self::assertStringContainsString('checkoutPaths({ github, context, core })', $scope['with']['script']);
-            self::assertSame("steps.scope.outputs.prepare-diff == 'true'", $prepare['if']);
-            self::assertSame('actions/github-script@v9.0.0', $prepare['uses']);
+            $scopeAction = self::action('checkout-scope');
+            $preparer = self::action('pr-comparison')['runs']['steps'][0];
+            self::assertSame('$/.github/actions/checkout-scope', $scope['uses']);
+            self::assertStringContainsString(
+                'checkoutPaths({ github, context, core })',
+                $scopeAction['runs']['steps'][0]['with']['script'],
+            );
             self::assertSame(
-                "require('./.changelog-runtime/.github/scripts/pr-objects.cjs').prepare({ context, core });",
-                trim($prepare['with']['script']),
+                '${{ steps.scope.outputs.prepare-diff }}',
+                $scopeAction['outputs']['prepare-diff']['value'],
+            );
+            self::assertSame("steps.scope.outputs.prepare-diff == 'true'", $prepare['if']);
+            self::assertSame('$/.github/actions/pr-comparison', $prepare['uses']);
+            self::assertSame('actions/github-script@v9.0.0', $preparer['uses']);
+            self::assertSame(
+                '${{ github.action_path }}/../../scripts/pr-objects.cjs',
+                $preparer['env']['FF_PR_OBJECTS_SCRIPT'],
+            );
+            self::assertSame(
+                'require(process.env.FF_PR_OBJECTS_SCRIPT).prepare({ context, core });',
+                trim($preparer['with']['script']),
             );
             self::assertSame('project', $checkout['with']['path']);
             self::assertSame('${{ inputs.head-sha }}', $checkout['with']['ref']);
@@ -88,7 +99,7 @@ final class CheckoutWorkflowTest extends WorkflowGuardTestCase
             ], $prepare['env']);
             $tokenSteps = array_filter($job['steps'], static fn(array $step): bool => isset($step['env']['FF_TOKEN']));
             self::assertSame([$prepare], array_values($tokenSteps));
-            self::assertSame('./.changelog-runtime/.github/actions/' . $operation, $action['uses']);
+            self::assertSame('$/.github/actions/' . $operation, $action['uses']);
             self::assertSame('1', $action['env']['GIT_NO_LAZY_FETCH']);
             self::assertSame($scope['env']['FF_BASE'], $action['with']['check' === $operation ? 'since' : 'base-sha']);
         }

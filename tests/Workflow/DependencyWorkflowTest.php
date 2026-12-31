@@ -19,19 +19,16 @@ final class DependencyWorkflowTest extends WorkflowGuardTestCase
 
         $dependabot = self::workflow('changelog-dependabot');
         $fragment = $dependabot['jobs']['changelog'];
-        $runtime = self::step($fragment, 'Check Out The Called Workflow Runtime');
         $operation = self::step($fragment, 'Run The Shared Dependency Action');
         $lifecycleFeedback = $lifecycle['jobs']['feedback'];
         self::assertTrue(
-            '${{ fromJSON(toJSON(job)).workflow_sha }}' === $runtime['with']['ref']
-                && '${{ fromJSON(toJSON(job)).workflow_repository }}' === $runtime['with']['repository']
-                && false === $runtime['with']['persist-credentials'],
-            'Privileged Dependabot runtime must use the trusted workflow commit, never a stale PR base snapshot.',
+            ! str_contains(json_encode($fragment), '.changelog-runtime'),
+            'Privileged Dependabot runtime must resolve from the workflow revision without checking out executable code.',
         );
         self::assertTrue(
             '${{ steps.operation.outputs.head-sha }}' === $fragment['outputs']['head-sha']
                 && 'operation' === $operation['id']
-                && './.changelog-runtime/.github/actions/dependabot' === $operation['uses'],
+                && '$/.github/actions/dependabot' === $operation['uses'],
             'Dependabot must forward the fragment action head for same-run feedback.',
         );
         self::assertTrue(

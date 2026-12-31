@@ -263,18 +263,9 @@ jobs:
             echo 'limited=true' >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Check Out The Called Workflow Runtime
-        uses: actions/checkout@v7.0.1
-        with:
-          repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
-          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
-          path: .changelog-runtime
-          fetch-depth: 1
-          persist-credentials: false
-
       - name: Authenticate Trusted GitHub Operations
         id: auth
-        uses: ./.changelog-runtime/.github/actions/github-auth
+        uses: $/.github/actions/github-auth
         with:
           app-client-id: ${{ inputs.app-client-id }}
           app-private-key: ${{ secrets.app-private-key || (inputs.app-client-id != '' && secrets.RELEASE_CHANNEL_APP_PRIVATE_KEY) || '' }}
@@ -379,7 +370,7 @@ jobs:
 
       - name: Run The Shared Publish Action
         id: operation
-        uses: ./.changelog-runtime/.github/actions/publish
+        uses: $/.github/actions/publish
         env:
           GIT_NO_LAZY_FETCH: '1'
         with:
