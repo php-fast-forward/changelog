@@ -720,11 +720,11 @@ final readonly class VersionPullRequestService implements VersionPullRequestServ
                 GitHubEvidence::pullRequest($pr, $options->repository, $input->expectedPullRequest)
                 && $pr['head']['ref'] === $input->managedBranch
                 && ($pr['base']['ref'] ?? null) === $input->baseBranch
-                && $pr['base']['sha'] === $base
                 && $pr['head']['sha'] === $input->expectedHeadSha,
                 'The qualified version PR closed or changed before mutation; no replacement is allowed.',
             );
         }
+        // The PR's base SHA can lag behind a push. Check the live ref before each write.
         $this->require(
             $this->ref($options->repository, $input->baseBranch) === $base
             && $this->ref($options->repository, $input->managedBranch) === $head
