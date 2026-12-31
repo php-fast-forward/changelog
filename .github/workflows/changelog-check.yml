@@ -199,18 +199,9 @@ jobs:
             exit 1
           fi
 
-      - name: Check Out The Called Workflow Runtime
-        uses: actions/checkout@v7.0.1
-        with:
-          repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
-          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
-          path: .changelog-runtime
-          fetch-depth: 1
-          persist-credentials: false
-
       - name: Select Consumer Checkout
         id: scope
-        uses: actions/github-script@v9.0.0
+        uses: $/.github/actions/checkout-scope
         env:
           FF_OPERATION: check
           FF_REPOSITORY: ${{ inputs.repository || github.repository }}
@@ -220,12 +211,6 @@ jobs:
           FF_MANAGED_BRANCH: ${{ inputs.managed-branch }}
           FF_HEAD: ${{ inputs.head-sha }}
           FF_BASE: ${{ inputs.base-sha }}
-        with:
-          result-encoding: string
-          script: |
-            const { checkoutPaths } = require('./.changelog-runtime/.github/scripts/pr-checkout.cjs');
-            return await checkoutPaths({ github, context });
-
       - name: Check Out Consumer Data
         uses: actions/checkout@v7.0.1
         with:
@@ -240,7 +225,7 @@ jobs:
 
       - name: Run The Shared Check Action
         id: operation
-        uses: ./.changelog-runtime/.github/actions/check
+        uses: $/.github/actions/check
         with:
           working-directory: project/${{ inputs.working-directory }}
           fragment-directory: ${{ inputs.fragment-directory }}

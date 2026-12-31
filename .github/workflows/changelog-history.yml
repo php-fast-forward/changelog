@@ -148,18 +148,9 @@ jobs:
             exit 1
           fi
 
-      - name: Check Out The Called Workflow Runtime
-        uses: actions/checkout@v7.0.1
-        with:
-          repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
-          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
-          path: .changelog-runtime
-          fetch-depth: 1
-          persist-credentials: false
-
       - name: Authenticate Trusted GitHub Operations
         id: auth
-        uses: ./.changelog-runtime/.github/actions/github-auth
+        uses: $/.github/actions/github-auth
         with:
           app-client-id: ${{ inputs.app-client-id }}
           app-private-key: ${{ secrets.app-private-key }}
@@ -181,7 +172,7 @@ jobs:
 
       - name: Run The Shared History Action
         id: operation
-        uses: ./.changelog-runtime/.github/actions/history
+        uses: $/.github/actions/history
         with:
           working-directory: project/${{ inputs.working-directory }}
           fragment-directory: ${{ inputs.fragment-directory }}

@@ -101,6 +101,7 @@ runs:
             FF_STATUSES=write
             ;;
           comment)
+            FF_CONTENTS=
             FF_PULL_REQUESTS=write
             ;;
           history) ;;

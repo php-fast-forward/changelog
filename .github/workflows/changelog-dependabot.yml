@@ -202,15 +202,6 @@ jobs:
             exit 1
           fi
 
-      - name: Check Out The Called Workflow Runtime
-        uses: actions/checkout@v7.0.1
-        with:
-          repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
-          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
-          path: .changelog-runtime
-          fetch-depth: 1
-          persist-credentials: false
-
       - name: Check Out The Verified Metadata Action
         if: github.event_name == 'workflow_dispatch'
         uses: actions/checkout@v7.0.1
@@ -223,20 +214,14 @@ jobs:
       - name: Collect Verified Dispatch Metadata
         if: github.event_name == 'workflow_dispatch'
         id: dispatch-metadata
-        uses: actions/github-script@v9.0.0
+        uses: $/.github/actions/dependabot-dispatch
         env:
           FF_PR_NUMBER: ${{ inputs.pull-request }}
           FF_HEAD_SHA: ${{ inputs.head-sha }}
           FF_BASE_BRANCH: ${{ inputs.dispatch-base-branch }}
-        with:
-          github-token: ${{ github.token }}
-          script: |
-            const { collect } = require('./.changelog-runtime/.github/scripts/dependabot-dispatch.cjs');
-            await collect({ github, context, core });
-
       - name: Authenticate Trusted GitHub Operations
         id: auth
-        uses: ./.changelog-runtime/.github/actions/github-auth
+        uses: $/.github/actions/github-auth
         with:
           app-client-id: ${{ inputs.app-client-id }}
           app-private-key: ${{ secrets.app-private-key }}
@@ -249,18 +234,12 @@ jobs:
 
       - name: Select Consumer Checkout
         id: scope
-        uses: actions/github-script@v9.0.0
+        uses: $/.github/actions/checkout-scope
         env:
           FF_OPERATION: dependabot
           FF_REPOSITORY: ${{ inputs.repository || github.repository }}
           FF_FRAGMENT_DIRECTORY: ${{ inputs.fragment-directory }}
           FF_CHANGELOG_FILE: ${{ inputs.changelog-file }}
-        with:
-          result-encoding: string
-          script: |
-            const { checkoutPaths } = require('./.changelog-runtime/.github/scripts/pr-checkout.cjs');
-            return await checkoutPaths({ github, context });
-
       - name: Check Out Consumer Data
         uses: actions/checkout@v7.0.1
         with:
@@ -284,7 +263,7 @@ jobs:
 
       - name: Run The Shared Dependency Action
         id: operation
-        uses: ./.changelog-runtime/.github/actions/dependabot
+        uses: $/.github/actions/dependabot
         with:
           working-directory: project/${{ inputs.working-directory }}
           fragment-directory: ${{ inputs.fragment-directory }}

@@ -22,6 +22,14 @@ Each reusable workflow runs on Linux with Bash and Git. Its composite Action
 sets up PHP and runs the packaged `dist/changelog` executable (PHAR) separately
 from your project. See [compiled runtime paths and identity](phar.md).
 
+These reusables require GitHub.com and Actions runner 2.336.0 or newer. They use
+[self-repository references](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstepsuses)
+such as `uses: $/.github/actions/check` to load their actions from the exact
+running workflow commit, including when another repository calls the reusable.
+No separate runtime checkout is needed. Consumer data still uses the selected
+head/base checkout and its existing full-history fallback. GitHub Enterprise
+Server does not support `$/`.
+
 Keep an existing project's reviewed pin. Before adopting a channel, match its
 commit to a [published release](https://github.com/php-fast-forward/changelog/releases).
 Then compare each example with the inputs under `on.workflow_call`
@@ -64,7 +72,9 @@ A PHP template is executable configuration. Version, publication and history
 load it only from their checked-out trusted base or approved merge target, using
 an explicit path. Check never executes it. None of these workflows install or
 execute consumer Composer dependencies, scripts or PR-head PHP. Each job that
-runs Changelog checks out the runtime at the called workflow's commit.
+runs Changelog resolves its actions and trusted helpers at the called workflow's
+commit through `$/`. The comment-only job has no checkout and requests only
+`pull-requests: write`; its generated App token also omits content access.
 
 ## Contribution check
 

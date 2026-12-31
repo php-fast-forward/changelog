@@ -31,13 +31,9 @@ final class CheckoutWorkflowTest extends WorkflowGuardTestCase
                 },
             );
             $order = array_flip(array_column($job['steps'], 'name'));
-            $runtimeStep = self::step($job, 'Check Out The Called Workflow Runtime');
             self::assertTrue(
-                'actions/github-script@v9.0.0' === $selector['uses']
-                    && 'string' === $selector['with']['result-encoding']
-                    && str_contains($selector['with']['script'], './.changelog-runtime/.github/scripts/pr-checkout.cjs')
-                    && '${{ fromJSON(toJSON(job)).workflow_sha }}' === $runtimeStep['with']['ref']
-                    && $order[$runtimeStep['name']] < $order[$selector['name']]
+                '$/.github/actions/checkout-scope' === $selector['uses']
+                    && ! str_contains(json_encode($job), '.changelog-runtime')
                     && $order[$selector['name']] < $order[$checkout['name']]
                     && 0 === $checkout['with']['fetch-depth']
                     && false === $checkout['with']['persist-credentials']

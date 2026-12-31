@@ -5,7 +5,7 @@ you are integrating the policy services. First read the run's diagnostic and
 confirm the checked PR commit. Ordinary contributions add new fragments;
 human editorial maintenance and generated version PRs have different authority.
 
-Privileged base workflows own the trusted configuration, the checked-out runtime
+Privileged base workflows own the trusted configuration, the workflow-bound runtime
 and metadata collection. They MUST NOT execute PHP, Composer, scripts or workflow
 code from an untrusted pull-request head. API reads inspect that head as data.
 Neither PR prose nor a public CLI flag can waive the fragment requirement or

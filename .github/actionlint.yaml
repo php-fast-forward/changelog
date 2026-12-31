@@ -1,0 +1,6 @@
+# shortcut: actionlint 1.7.12 does not recognize $/, remove when it validates self references.
+# Workflow tests verify these exact local action paths and their input contracts.
+paths:
+  .github/workflows/*.yml:
+    ignore:
+      - '^specifying action "\$/\.github/actions/(check|checkout-scope|dependabot|dependabot-dispatch|github-auth|history|pr-status|publish|version)" in invalid format because ref is missing\.'

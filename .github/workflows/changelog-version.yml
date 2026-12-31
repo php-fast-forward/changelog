@@ -205,18 +205,9 @@ jobs:
             exit 1
           fi
 
-      - name: Check Out The Called Workflow Runtime
-        uses: actions/checkout@v7.0.1
-        with:
-          repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
-          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
-          path: .changelog-runtime
-          fetch-depth: 1
-          persist-credentials: false
-
       - name: Authenticate Trusted GitHub Operations
         id: auth
-        uses: ./.changelog-runtime/.github/actions/github-auth
+        uses: $/.github/actions/github-auth
         with:
           app-client-id: ${{ inputs.app-client-id }}
           app-private-key: ${{ secrets.app-private-key }}
@@ -229,7 +220,7 @@ jobs:
 
       - name: Select Consumer Checkout
         id: scope
-        uses: actions/github-script@v9.0.0
+        uses: $/.github/actions/checkout-scope
         env:
           FF_OPERATION: version
           FF_REPOSITORY: ${{ inputs.repository || github.repository }}
@@ -240,12 +231,6 @@ jobs:
           FF_TEMPLATE: ${{ inputs.template }}
           FF_BASE_REF: ${{ inputs.base-ref }}
           FF_SOURCE: ${{ inputs.source }}
-        with:
-          result-encoding: string
-          script: |
-            const { checkoutPaths } = require('./.changelog-runtime/.github/scripts/pr-checkout.cjs');
-            return await checkoutPaths({ github, context });
-
       - name: Check Out Version Inputs
         id: limited
         if: steps.scope.outputs.result != ''
@@ -293,7 +278,7 @@ jobs:
 
       - name: Run The Shared Version Action
         id: operation
-        uses: ./.changelog-runtime/.github/actions/version
+        uses: $/.github/actions/version
         env:
           GIT_NO_LAZY_FETCH: '1'
         with:

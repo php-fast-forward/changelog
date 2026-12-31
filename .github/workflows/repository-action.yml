@@ -33,7 +33,7 @@ jobs:
 
       - name: Verify Composite Action Invocation And Runner Outputs
         id: composite-action
-        uses: ./.github/actions/history
+        uses: $/.github/actions/history
         with:
           working-directory: ${{ runner.temp }}/changelog-action-fixture
           operation: format

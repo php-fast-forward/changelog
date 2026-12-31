@@ -33,8 +33,8 @@ final class WorkflowContractTest extends WorkflowTestCase
                 self::assertTrue(
                     in_array($step['uses'], [
                         'actions/github-script@v9.0.0', 'actions/checkout@v7.0.1',
-                        './.changelog-runtime/.github/actions/github-auth',
-                        './.changelog-runtime/.github/actions/pr-status',
+                        '$/.github/actions/github-auth', '$/.github/actions/checkout-scope',
+                        '$/.github/actions/pr-status',
                     ], true),
                     'Fork data must never introduce a consumer action or an unreviewed executable dependency.',
                 );

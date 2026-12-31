@@ -1,0 +1,29 @@
+name: Collect Verified Dependabot Dispatch Metadata
+description: Verify manual recovery with the script from this action's exact revision.
+
+outputs:
+  base-sha:
+    description: Verified immutable PR base.
+    value: ${{ steps.metadata.outputs.base-sha }}
+  dependency-names:
+    description: Verified dependency names.
+    value: ${{ steps.metadata.outputs.dependency-names }}
+  dependency-type:
+    description: Verified dependency type.
+    value: ${{ steps.metadata.outputs.dependency-type }}
+  package-ecosystem:
+    description: Verified package ecosystem.
+    value: ${{ steps.metadata.outputs.package-ecosystem }}
+
+runs:
+  using: composite
+  steps:
+    - id: metadata
+      uses: actions/github-script@v9.0.0
+      env:
+        FF_DISPATCH_SCRIPT: ${{ github.action_path }}/../../scripts/dependabot-dispatch.cjs
+      with:
+        github-token: ${{ github.token }}
+        script: |
+          const { collect } = require(process.env.FF_DISPATCH_SCRIPT);
+          await collect({ github, context, core });

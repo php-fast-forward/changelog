@@ -162,3 +162,10 @@ environment variables. Existing reusables preserve the called workflow's exact
 runtime SHA, consumer checkout separation, token permissions and native outputs.
 They do not install consumer dependencies. Git and Bash must be available on the
 runner. No Dockerfile, image builder or image publication remains in this project.
+
+The reusables resolve actions using `$/`, so GitHub downloads the trusted action
+tree at the running workflow commit instead of checking out `.changelog-runtime`.
+The archive includes the authentication and workflow helper actions plus only
+their two shared scripts; other development scripts remain excluded. Consumer
+data checkouts and PHAR qualification retain their existing contracts. See
+[runner requirements](github-actions.md) before adopting this workflow version.

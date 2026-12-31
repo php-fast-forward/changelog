@@ -238,8 +238,9 @@ head SHA. The PR must target that same default branch.
 
 This dispatch runs fragment authoring on a GitHub-hosted runner. It retrieves the
 live PR via GitHub and runs the pinned Dependabot metadata verifier with both
-verification checks enabled. It checks out only the trusted workflow runtime
-and base revision. It does not prepare or publish a release.
+verification checks enabled. It resolves the trusted helper at the workflow's
+exact revision and checks out the pinned metadata verifier and consumer base.
+It does not prepare or publish a release.
 
 After authoring, check that the ordinary contribution validation runs on the
 resulting head. If the default token does not trigger that run, use the existing,

@@ -90,7 +90,6 @@ final class AuthenticationWorkflowTest extends WorkflowGuardTestCase
                     }
                 } else {
                     $authentication = self::step($job, 'Authenticate Trusted GitHub Operations');
-                    $runtime = self::step($job, 'Check Out The Called Workflow Runtime');
                     $authenticationPosition = array_search($authentication, $job['steps'], true);
                     $operation = 'changelog-pr-status' === $entrypoint ? $name : substr(
                         $entrypoint,
@@ -106,11 +105,9 @@ final class AuthenticationWorkflowTest extends WorkflowGuardTestCase
                             && ('changelog-dependabot' === $entrypoint
                                 ? "\${{ github.event.pull_request.user.login == 'renovate[bot]' && 'renovate' || 'dependabot' }}"
                                 : $operation) === $authentication['with']['operation']
-                            && './.changelog-runtime/.github/actions/github-auth' === $authentication['uses']
-                            && '${{ fromJSON(toJSON(job)).workflow_sha }}' === $runtime['with']['ref']
-                            && false === $runtime['with']['persist-credentials']
-                            && array_search($runtime, $job['steps'], true) < $authenticationPosition,
-                        $entrypoint . ': authentication must execute only from the checked-out immutable trusted runtime.',
+                            && '$/.github/actions/github-auth' === $authentication['uses']
+                            && ! str_contains(json_encode($job), '.changelog-runtime'),
+                        $entrypoint . ': authentication must resolve at the called workflow revision without a runtime checkout.',
                     );
                     foreach ($job['steps'] as $step) {
                         if (($step['with']['path'] ?? null) === 'project') {
@@ -214,7 +211,7 @@ final class AuthenticationWorkflowTest extends WorkflowGuardTestCase
             'version' => ['write', 'write', 'read', ''],
             'dependabot' => ['write', 'read', '', ''],
             'status' => ['read', 'read', 'read', 'write'],
-            'comment' => ['read', 'write', '', ''],
+            'comment' => ['', 'write', '', ''],
             'publish' => ['write', 'read', '', ''],
             'history' => ['read', '', '', ''],
         ] as $operation => $permissions) {
