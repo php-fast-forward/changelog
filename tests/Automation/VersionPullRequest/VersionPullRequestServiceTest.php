@@ -161,6 +161,7 @@ final class VersionPullRequestServiceTest extends TestCase
     private array $policyCalls = [];
     private array $plannerCalls = [];
     private array $pullRequestSnapshots = [];
+    private array $confirmationDelays = [];
     private array $referencePolicies = [];
 
     /** @var list<list<string>> Generated-file policies independently presented to ownership verification. */
@@ -376,20 +377,69 @@ final class VersionPullRequestServiceTest extends TestCase
         self::assertSame('updated', $result->status);
         self::assertCount(1, $this->writes('pulls'));
         self::assertSame(2, count($this->pullRequestSnapshots));
+        self::assertSame(in_array('head.sha', $fields, true) ? [1] : [], $this->confirmationDelays);
     }
 
-    /** A body changed independently is reported by field name and never replaced by a second write. */
+    /** The PR endpoint can lag the signed ref by two reads, even when the PATCH response was lost. */
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testBoundUpdateWaitsForTheSignedHeadWithoutRepeatingTheWrite(bool $lostResponse): void
+    {
+        $old = str_repeat('a', 40);
+        $new = str_repeat('c', 40);
+        $result = $this->synchronizeFixture([
+            'existing' => true,
+            'stale_pr_fields' => ['head.sha'],
+            'stale_pr_reads' => 2,
+            ...($lostResponse ? ['pr_lost_confirmed' => true] : ['stale_patch_response' => true]),
+        ], new VersionPullRequestInput(expectedPullRequest: 7, expectedHeadSha: $old));
+
+        self::assertSame('updated', $result->status);
+        self::assertSame(7, $result->prNumber);
+        self::assertSame($new, $result->headSha);
+        self::assertSame([1, 2], $this->confirmationDelays);
+        $observed = array_column(array_slice($this->pullRequestSnapshots, -3), 'head');
+        self::assertSame([$old, $old, $new], array_column($observed, 'sha'));
+        self::assertCount(1, $this->writes('commits'));
+        self::assertCount(1, $this->writes('refs'));
+        self::assertCount(1, $this->writes('pulls'));
+        self::assertSame('PATCH', $this->writes('pulls/7')[0][0]);
+    }
+
+    /** Both live refs must still match before the delayed read and after it reports the correct head. */
+    #[TestWith(['base', 1])]
+    #[TestWith(['base', 2])]
+    #[TestWith(['head', 1])]
+    #[TestWith(['head', 2])]
+    public function testConcurrentMovementDuringConfirmationStopsTheUpdate(string $ref, int $reads): void
+    {
+        $race = 'base' === $ref
+            ? ['base_race_on_read' => 4 + $reads]
+            : ['ref_confirmation_heads' => [...array_fill(0, 1 + $reads, str_repeat('c', 40)), str_repeat('f', 40)]];
+        $result = $this->synchronizeFixture(['existing' => true, 'stale_pr_fields' => ['head.sha'], ...$race]);
+
+        self::assertSame('conflict', $result->status);
+        self::assertSame(str_repeat('c', 40), $result->headSha);
+        self::assertCount($reads, $this->pullRequestSnapshots);
+        self::assertSame(1 === $reads ? [] : [1], $this->confirmationDelays);
+        self::assertCount(1, $this->writes('refs'));
+        self::assertCount(1, $this->writes('pulls'));
+    }
+
+    /** An independent edit stops confirmation even when the head still reports its previous SHA. */
     #[Test]
     public function unexpectedPrEditStopsReconciliationWithoutLeakingItsContents(): void
     {
         $result = $this->synchronizeFixture([
             'existing' => true,
+            'stale_pr_fields' => ['head.sha'],
             'pr_confirmation' => 'wrong_body',
         ]);
 
         self::assertSame('conflict', $result->status);
         self::assertStringContainsString('body', implode(' ', $result->diagnostics));
         self::assertStringNotContainsString('Unconfirmed generated body', implode(' ', $result->diagnostics));
+        self::assertSame([], $this->confirmationDelays);
         self::assertCount(1, $this->writes('pulls'));
         self::assertCount(1, $this->pullRequestSnapshots);
     }
@@ -412,6 +462,7 @@ final class VersionPullRequestServiceTest extends TestCase
         self::assertCount(1, $this->writes('pulls'));
         self::assertSame('PATCH', $this->writes('pulls')[0][0]);
         self::assertSame($previousBody, array_last($this->pullRequestSnapshots)['body']);
+        self::assertSame([], $this->confirmationDelays);
         self::assertCount(2, $this->pullRequestSnapshots);
         self::assertStringContainsString('body', implode(' ', $result->diagnostics));
         self::assertSame(['GET', '/repos/owner/project/pulls/7', null], array_last($this->calls));
@@ -421,6 +472,7 @@ final class VersionPullRequestServiceTest extends TestCase
     #[Test]
     #[TestWith(['stale_head'])]
     #[TestWith(['wrong_head'])]
+    #[TestWith(['malformed_head'])]
     #[TestWith(['foreign_creator'])]
     #[TestWith(['foreign_creator_id'])]
     #[TestWith(['wrong_number'])]
@@ -446,8 +498,9 @@ final class VersionPullRequestServiceTest extends TestCase
         self::assertStringNotContainsString('super-secret', implode(' ', $result->diagnostics));
         self::assertCount(1, $this->writes('pulls'));
         self::assertSame('PATCH', $this->writes('pulls')[0][0]);
+        self::assertSame('stale_head' === $confirmation ? [1, 2] : [], $this->confirmationDelays);
         self::assertSame(
-            array_fill(0, 'stale_head' === $confirmation ? 2 : 1, ['GET', '/repos/owner/project/pulls/7', null]),
+            array_fill(0, 'stale_head' === $confirmation ? 3 : 1, ['GET', '/repos/owner/project/pulls/7', null]),
             array_values(array_filter(
                 $this->calls,
                 static fn(array $call): bool => 'GET' === $call[0] && str_contains($call[1], '/pulls/'),
@@ -1015,10 +1068,13 @@ final class VersionPullRequestServiceTest extends TestCase
                 if (isset($settings['missing_base'])) {
                     return null;
                 }
-                $sha = (isset($settings['base_race']) && $baseReads >= 2) || (isset($settings['late_base_race']) && $baseReads >= 3) || (isset($settings['post_update_race']) && $baseReads >= 4) ? str_repeat(
-                    'f',
-                    40,
-                ) : $base;
+                $movement = match (true) {
+                    isset($settings['base_race']) => 2,
+                    isset($settings['late_base_race']) => 3,
+                    isset($settings['post_update_race']) => 4,
+                    default => $settings['base_race_on_read'] ?? PHP_INT_MAX,
+                };
+                $sha = $baseReads >= $movement ? str_repeat('f', 40) : $base;
 
                 return ['object' => ['type' => isset($settings['bad_ref']) ? 'tag' : 'commit', 'sha' => $sha]];
             }
@@ -1090,7 +1146,8 @@ final class VersionPullRequestServiceTest extends TestCase
                     if (++$boundReads >= ($settings['bound_close_on_read'] ?? PHP_INT_MAX)) {
                         $confirmation['state'] = 'closed';
                     }
-                    if (isset($settings['stale_pr_fields']) && 0 === $prConfirmations++) {
+                    if (null !== $previousPr && isset($settings['stale_pr_fields'])
+                        && $prConfirmations++ < ($settings['stale_pr_reads'] ?? 1)) {
                         foreach ($settings['stale_pr_fields'] as $field) {
                             if ('head.sha' === $field) {
                                 $confirmation['head']['sha'] = $previousPr['head']['sha'];
@@ -1110,6 +1167,10 @@ final class VersionPullRequestServiceTest extends TestCase
                             break;
                         case 'wrong_head':
                             $confirmation['head']['sha'] = str_repeat('f', 40);
+
+                            break;
+                        case 'malformed_head':
+                            $confirmation['head']['sha'] = 'synthetic-super-secret';
 
                             break;
                         case 'foreign_creator':
@@ -1306,6 +1367,9 @@ final class VersionPullRequestServiceTest extends TestCase
             $this->createStub(HistoryReleaseFactoryInterface::class),
             $this->createStub(ReleasePlanFactoryInterface::class),
             generated: $generated,
+            wait: function (int $seconds): void {
+                $this->confirmationDelays[] = $seconds;
+            },
         ))->synchronize(
             $options,
             $input,
