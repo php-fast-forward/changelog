@@ -15,6 +15,7 @@ declare(strict_types=1);
 
 namespace FastForward\Changelog\Automation\VersionPullRequest;
 
+use Closure;
 use FastForward\Changelog\Automation\Policy\GitHubEvidence;
 use FastForward\Changelog\Automation\Policy\PullRequestPolicyInterface;
 use FastForward\Changelog\Automation\VersionPullRequest\Factory\VersionPullRequestInputFactoryInterface;
@@ -64,6 +65,7 @@ final readonly class VersionPullRequestService implements VersionPullRequestServ
      * @param ReleasePlanFactoryInterface             $plans         Constructor that binds transaction inputs, output bytes and receipt
      *                                                               identity.
      * @param ?GeneratedFileEvidence                  $generated     Proves selected prepared bytes and existing source-base modes before the native owned transaction.
+     * @param null|Closure(int):mixed                 $wait          Optional delay in seconds between reads of a lagging PR head.
      */
     public function __construct(
         private GitHubClientInterface $github,
@@ -79,6 +81,7 @@ final readonly class VersionPullRequestService implements VersionPullRequestServ
         private HistoryReleaseFactoryInterface $releases,
         private ReleasePlanFactoryInterface $plans,
         private ?GeneratedFileEvidence $generated = null,
+        private ?Closure $wait = null,
     ) {}
 
     /**
@@ -176,6 +179,7 @@ final readonly class VersionPullRequestService implements VersionPullRequestServ
                     $repo,
                     $input,
                     $pr,
+                    $base,
                     $head,
                     null === $pr ? $this->body($options, $plan, $data) : null,
                 );
@@ -206,11 +210,8 @@ final readonly class VersionPullRequestService implements VersionPullRequestServ
             $this->preflight($options, $input, $base, $head);
             $this->updateRef($repo, $input->managedBranch, $head, $newHead);
             $head = $newHead;
-            $this->require(
-                $this->ref($repo, $input->baseBranch) === $base && $this->ref($repo, $input->managedBranch) === $head,
-                'The base or managed head changed after ref update; inspect the branch before retrying.',
-            );
-            $pr = $this->writePullRequest($repo, $input, $pr, $head, $this->body($options, $plan, $data));
+            $this->assertUpdatedRefs($repo, $input, $base, $head);
+            $pr = $this->writePullRequest($repo, $input, $pr, $base, $head, $this->body($options, $plan, $data));
 
             return $this->result($hadPr ? 'updated' : 'created', $plan, $pr, $head);
         } catch (VersionPullRequestException|PendingPublicationException $error) {
@@ -899,10 +900,32 @@ final readonly class VersionPullRequestService implements VersionPullRequestServ
     }
 
     /**
+     * Checks the live branch tips independently of the PR snapshot after a signed update.
+     *
+     * @param string                  $repo  Verified GitHub repository in owner/name form.
+     * @param VersionPullRequestInput $input Base and managed branch names for this transaction.
+     * @param string                  $base  Qualified source commit required at the base branch tip.
+     * @param string                  $head  Signed replacement required at the managed branch tip.
+     *
+     * @return void Both live refs must still identify the qualified transaction.
+     *
+     * @throws VersionPullRequestException When either branch has moved or disappeared.
+     * @throws RuntimeException            When the remote refs cannot be verified.
+     */
+    private function assertUpdatedRefs(string $repo, VersionPullRequestInput $input, string $base, string $head): void
+    {
+        $this->require(
+            $this->ref($repo, $input->baseBranch) === $base && $this->ref($repo, $input->managedBranch) === $head,
+            'The base or managed head changed after ref update; inspect the branch before retrying.',
+        );
+    }
+
+    /**
      * Creates or refreshes the one PR without retrying a mutation.
      *
      * Existing PR writes are confirmed through their trusted number because a successful PATCH may still return
-     * the previous head. A read repeating known previous head, title or body is retried once.
+     * the previous head. Only the known previous head permits waits of one and two seconds while
+     * both refs remain current. A previous title or body alone permits one immediate reread.
      * An uncertain create is recovered by its exclusive branch query. Unconfirmed identities,
      * titles or requested generated bodies fail closed.
      * A null body preserves existing human PR text during a title-only refresh; new PRs receive generated text.
@@ -911,6 +934,7 @@ final readonly class VersionPullRequestService implements VersionPullRequestServ
      * @param  VersionPullRequestInput     $input      Validated operation settings and the immutable remote snapshot selected by
      *                                                 the caller.
      * @param  ?array                      $pr         GitHub pull-request snapshot whose repository, branch and creator evidence is checked.
+     * @param  string                      $base       Qualified source commit that must remain the tip of the base branch.
      * @param  string                      $head       Immutable managed or contribution head selected for the current operation.
      * @param  ?string                     $body       Generated PR body, or null to preserve existing human prose during a title-only refresh.
      * @return array                       Fresh verified PR response with the intended head, title and requested body after one write attempt.
@@ -923,6 +947,7 @@ final readonly class VersionPullRequestService implements VersionPullRequestServ
         string $repository,
         VersionPullRequestInput $input,
         ?array $pr,
+        string $base,
         string $head,
         ?string $body,
     ): array {
@@ -950,20 +975,21 @@ final readonly class VersionPullRequestService implements VersionPullRequestServ
             $response = $this->github->request('GET', '/repos/' . $repository . '/pulls/' . $pr['number']);
         }
         $mismatches = $this->pullRequestMismatches($response, $repository, $input, $pr, $head, $body);
-        if (null !== $pr && [] !== $mismatches) {
-            $previous = ['head.sha' => $pr['head']['sha'], 'title' => $pr['title'] ?? null, 'body' => $pr['body'] ?? null];
-            $observed = ['head.sha' => $response['head']['sha'] ?? null, 'title' => $response['title'] ?? null, 'body' => $response['body'] ?? null];
-            $stale = true;
-            foreach ($mismatches as $field) {
-                if (! array_key_exists($field, $previous) || $previous[$field] !== $observed[$field]) {
-                    $stale = false;
-
-                    break;
-                }
+        for ($seconds = 1; null !== $pr && [] !== $mismatches && $seconds <= 2; ++$seconds) {
+            if (! $this->repeatsPreviousValues($pr, $response, $mismatches)) {
+                break;
             }
-            if ($stale) {
-                $response = $this->github->request('GET', '/repos/' . $repository . '/pulls/' . $pr['number']);
-                $mismatches = $this->pullRequestMismatches($response, $repository, $input, $pr, $head, $body);
+            $oldHead = in_array('head.sha', $mismatches, true);
+            if ($oldHead) {
+                $this->assertUpdatedRefs($repository, $input, $base, $head);
+                $this->wait?->__invoke($seconds);
+            } elseif ($seconds > 1) {
+                break;
+            }
+            $response = $this->github->request('GET', '/repos/' . $repository . '/pulls/' . $pr['number']);
+            $mismatches = $this->pullRequestMismatches($response, $repository, $input, $pr, $head, $body);
+            if ($oldHead && [] === $mismatches) {
+                $this->assertUpdatedRefs($repository, $input, $base, $head);
             }
         }
         $this->require(
@@ -972,6 +998,32 @@ final readonly class VersionPullRequestService implements VersionPullRequestServ
         );
 
         return $response;
+    }
+
+    /**
+     * Allows another read only if every mismatch repeats a known value from before the write.
+     * Changed identity, unrelated edits and missing responses always stop confirmation.
+     *
+     * @param array        $pr         Verified PR snapshot before the write.
+     * @param ?array       $response   Confirmation snapshot from the same PR endpoint, or null if absent.
+     * @param list<string> $mismatches Fields rejected by the full PR comparison.
+     *
+     * @return bool Whether only the previous head, title or body was observed.
+     */
+    private function repeatsPreviousValues(array $pr, ?array $response, array $mismatches): bool
+    {
+        foreach ($mismatches as $field) {
+            if ('head.sha' === $field && ($response['head']['sha'] ?? null) === $pr['head']['sha']) {
+                continue;
+            }
+            if (in_array($field, ['title', 'body'], true) && ($response[$field] ?? null) === ($pr[$field] ?? null)) {
+                continue;
+            }
+
+            return false;
+        }
+
+        return true;
     }
 
     /**
