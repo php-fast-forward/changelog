@@ -71,7 +71,7 @@ final class ValidationScopeTest extends WorkflowTestCase
                 1,
             ]] as [$result, $runtime, $expected]) {
             $decision = new Process(['bash', '-c', $repositoryCi['jobs']['tests']['steps'][0]['run']], $root, [
-                'FF_RESULT' => $result, 'FF_RUNTIME' => $runtime, 'BASH_ENV' => false,
+                'FF_RESULT' => $result, 'FF_RUNTIME' => $runtime, 'FF_WINDOWS' => 'true', 'BASH_ENV' => false,
                 'GITHUB_TOKEN' => false, 'GH_TOKEN' => false,
             ]);
             $decision->setTimeout(10);
@@ -79,6 +79,14 @@ final class ValidationScopeTest extends WorkflowTestCase
                 $expected === $decision->run(),
                 'The actual required-check gate must reject incomplete scope.',
             );
+        }
+        foreach (['true' => 0, 'false' => 0, '' => 1, 'unknown' => 1] as $windows => $expected) {
+            $decision = new Process(['bash', '-c', $repositoryCi['jobs']['tests']['steps'][0]['run']], $root, [
+                'FF_RESULT' => 'success', 'FF_RUNTIME' => 'true', 'FF_WINDOWS' => $windows,
+                'BASH_ENV' => false, 'GITHUB_TOKEN' => false, 'GH_TOKEN' => false,
+            ]);
+            $decision->setTimeout(10);
+            self::assertSame($expected, $decision->run(), 'Windows scope must be explicit before a context can pass.');
         }
     }
 

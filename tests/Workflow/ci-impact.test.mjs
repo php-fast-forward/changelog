@@ -14,7 +14,7 @@ const diff = (...paths) => Buffer.from(paths.map((path) => record(path)).join(''
 test('release changes skip package gates based on paths, never the branch name', () => {
   assert.deepEqual(classifyDiff(Buffer.from(record('CHANGELOG.md')
     + record('.changelog/fix-publication.md', '100644', '000000', 'D'))), {
-    runtime: false, documentation: false,
+    runtime: false, documentation: false, windows: false,
     reason: 'Only changelog or editorial files changed; contribution validation remains active.',
   });
   assert.equal(classifyDiff(diff('CHANGELOG.md', 'src/Release/ReleasePlanner.php')).runtime, true);
@@ -28,16 +28,41 @@ test('guides and all their assets build documentation without rerunning the runt
   }
 });
 
-test('all shipped payload, tooling, source, configuration and unknown inputs run every gate', () => {
+test('shipped payload, tooling, source, configuration and unknown inputs retain complete Windows validation', () => {
   for (const path of ['src/Command.php', 'tests/FooTest.php', 'scripts/lint.php', 'composer.json',
     'composer.lock', 'phpdoc.dist.xml', 'Dockerfile', '.dockerignore', '.gitattributes',
     'resources/skills/fast-forward-changelog/SKILL.md', 'resources/workflows/changelog.yml',
-    '.github/workflows/repository-ci.yml', '.github/actions/check/action.yml',
-    '.github/scripts/ci-impact.mjs', 'a-future-directory/new-input']) {
+    '.github/workflows/repository-ci.yml', '.github/workflows/repository-impact.yml',
+    '.github/workflows/repository-changelog.yml', '.github/workflows/repository-release-channels.yml',
+    '.github/scripts/ci-impact.mjs', '.github/scripts/qualified-phar.cjs',
+    'tests/Workflow/RepositoryWorkflowTest.php', 'tests/Workflow/ValidationScopeTest.php',
+    'tests/Workflow/WorkflowTestCase.php', 'tests/Workflow/WorkflowGuardTestCase.php',
+    'tests/Workflow/WorkflowScriptTest.php', 'tests/Workflow/QualifiedPharTest.php',
+    '.github/actions/future-action/action.yml', '.github/actions/check/new-script.php',
+    'a-future-directory/new-input']) {
     const result = classifyDiff(diff(path));
     assert.equal(result.runtime, true, path);
     assert.equal(result.documentation, true, path);
+    assert.equal(result.windows, true, path);
   }
+});
+
+test('proven Linux automation keeps Linux gates but avoids unrelated Windows integration', () => {
+  for (const path of ['.github/actions/check/action.yml', '.github/actions/github-auth/action.yml',
+    '.github/actions/checkout-scope/action.yml', '.github/actions/dependabot-dispatch/action.yml',
+    '.github/actions/pr-comparison/action.yml',
+    '.github/workflows/changelog.yml', '.github/workflows/changelog-publish.yml',
+    '.github/workflows/repository-action.yml', '.github/workflows/repository-documentation.yml',
+    '.github/scripts/pr-checkout.cjs', '.github/scripts/pr-objects.cjs',
+    'tests/Workflow/AuthenticationWorkflowTest.php', 'tests/Workflow/pr-checkout.test.cjs']) {
+    const result = classifyDiff(diff(path, 'docs/automation-map.md', '.changelog/automation.md'));
+    assert.equal(result.runtime, true, path);
+    assert.equal(result.documentation, true, path);
+    assert.equal(result.windows, false, path);
+    assert.equal(classifyDiff(diff(path, 'src/Git/GitRepository.php')).windows, true, path);
+    assert.equal(classifyDiff(diff(path, '.gitattributes')).windows, true, path);
+  }
+  assert.equal(classifyDiff(Buffer.from(record('.github/actions/check/action.yml', '100644', '000000', 'D'))).windows, false);
 });
 
 test('symlinks, executable modes, gitlinks, renames and malformed comparisons cannot bypass tests', () => {
@@ -49,6 +74,7 @@ test('symlinks, executable modes, gitlinks, renames and malformed comparisons ca
     Buffer.from(record('docs/invalid\nname.md')), Buffer.from([0xff, 0]),
     Buffer.alloc(8 * 1024 * 1024 + 1)]) {
     assert.equal(classifyDiff(raw).runtime, true);
+    assert.equal(classifyDiff(raw).windows, true);
   }
 
   // --no-renames exposes both paths, so moving an executable into docs cannot hide it.
@@ -60,9 +86,11 @@ test('main, manual events, incomplete identities and Git failure retain full val
   const forbidden = () => { throw new Error('No comparison should run'); };
   for (const event of ['push', 'workflow_dispatch', 'pull_request_target', undefined]) {
     assert.equal(detectImpact(event, 'a'.repeat(40), 'b'.repeat(40), forbidden).runtime, true);
+    assert.equal(detectImpact(event, 'a'.repeat(40), 'b'.repeat(40), forbidden).windows, true);
   }
   for (const identity of ['', '--output=unsafe', 'a'.repeat(39), 'x'.repeat(40)]) {
     assert.equal(detectImpact('pull_request', identity, 'b'.repeat(40), forbidden).runtime, true);
+    assert.equal(detectImpact('pull_request', identity, 'b'.repeat(40), forbidden).windows, true);
   }
   assert.equal(detectImpact('pull_request', 'a'.repeat(40), 'b'.repeat(40), forbidden).runtime, true);
 });
@@ -98,7 +126,7 @@ test('real immutable Git history preserves deletes, additions and rename origins
     execFileSync(process.execPath, [detector], { cwd: directory, env: { ...environment,
       FF_EVENT: 'pull_request', FF_BASE_SHA: base, FF_HEAD_SHA: head,
       GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary } });
-    assert.equal(readFileSync(output, 'utf8'), 'runtime=false\ndocumentation=false\n');
+    assert.equal(readFileSync(output, 'utf8'), 'runtime=false\ndocumentation=false\nwindows=false\n');
     assert.match(readFileSync(summary, 'utf8'), /contribution.*remain enabled/);
 
     mkdirSync(join(directory, 'docs'));
@@ -107,6 +135,16 @@ test('real immutable Git history preserves deletes, additions and rename origins
     const raw = execFileSync('git', ['diff', '--raw', '-z', '--no-renames', `${head}...HEAD`],
       { cwd: directory, env: environment });
     assert.equal(classifyDiff(raw).runtime, true);
+    assert.equal(classifyDiff(raw).windows, true);
+    const platformHead = git('rev-parse', 'HEAD');
+    mkdirSync(join(directory, '.github/actions/check'), { recursive: true });
+    writeFileSync(join(directory, '.github/actions/check/action.yml'), 'name: Synthetic action\n');
+    git('add', '.github/actions/check/action.yml');
+    git('commit', '-m', 'Later Linux-only change');
+    const compare = (base) => classifyDiff(execFileSync('git', ['diff', '--raw', '-z', '--no-renames', `${base}...HEAD`],
+      { cwd: directory, env: environment }));
+    assert.equal(compare(platformHead).windows, false, 'The final commit alone is Linux-only.');
+    assert.equal(compare(head).windows, true, 'The complete PR still contains platform code changes.');
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -133,6 +171,11 @@ test('the actual workflow guard never executes a contributor-controlled classifi
       const beforeAdoption = git('rev-parse', 'HEAD');
       const helper = '.github/scripts/ci-impact.mjs';
       mkdirSync(join(directory, '.github/scripts'), { recursive: true });
+      writeFileSync(join(directory, helper), "import {appendFileSync} from 'node:fs';\n"
+        + "appendFileSync(process.env.GITHUB_OUTPUT, 'runtime=true\\ndocumentation=true\\n');\n");
+      git('add', helper);
+      git('commit', '-m', 'Protected legacy classifier');
+      const legacy = git('rev-parse', 'HEAD');
       writeFileSync(join(directory, helper), readFileSync(
         fileURLToPath(new URL('../../.github/scripts/ci-impact.mjs', import.meta.url))));
       git('add', helper);
@@ -157,7 +200,8 @@ test('the actual workflow guard never executes a contributor-controlled classifi
           stdio: ['ignore', 'pipe', 'pipe'] };
         if (successful) {
           execFileSync('bash', ['-c', process.env.FF_IMPACT_GUARD], options);
-          assert.equal(readFileSync(output, 'utf8'), 'runtime=true\ndocumentation=true\n');
+          assert.deepEqual(Object.fromEntries(readFileSync(output, 'utf8').trim().split('\n').map((line) => line.split('='))),
+            { runtime: 'true', documentation: 'true', windows: 'true' });
         } else {
           assert.throws(() => execFileSync('bash', ['-c', process.env.FF_IMPACT_GUARD], options));
           assert.equal(existsSync(output), false);
@@ -167,7 +211,11 @@ test('the actual workflow guard never executes a contributor-controlled classifi
       };
 
       runGuard(trusted); // A protected classifier sees both runtime and helper modifications.
+      runGuard(legacy); // New consumers default missing legacy Windows decisions to full validation.
       runGuard(beforeAdoption); // No base helper: static full validation, never the PR helper.
+      environment.FF_MANAGED = 'true';
+      runGuard(trusted); // A managed release always retains complete platform validation.
+      environment.FF_MANAGED = 'false';
       runGuard('main', 'main', false);
       runGuard('f'.repeat(40), 'f'.repeat(40), false);
       runGuard(head, trusted, false); // A valid head SHA cannot replace the protected base.
