@@ -23,6 +23,11 @@ final class VersionQualificationTest extends WorkflowGuardTestCase
             'Ordinary source PRs must never receive an unsigned compiled-executable autocommit.',
         );
         $proof = $repositoryCi['jobs']['version-proof'];
+        self::assertSame('snapshot', $proof['steps'][0]['id']);
+        self::assertSame('${{ steps.snapshot.outputs.superseded }}', $proof['outputs']['superseded']);
+        foreach (array_slice($proof['steps'], 1) as $step) {
+            self::assertSame("steps.snapshot.outputs.superseded != 'true'", $step['if']);
+        }
         self::assertTrue(
             str_contains($proof['if'], "inputs.version-pr > 0")
                 && str_contains($proof['steps'][4]['run'], 'composer install --working-dir=runtime')
@@ -33,6 +38,7 @@ final class VersionQualificationTest extends WorkflowGuardTestCase
             'Final qualification requires a native exact-head signed ownership proof from the trusted source base.',
         );
         $filesystem->dumpFile($directory . '/daemon-mock', <<<'BASH'
+            sleep() { return 1; }
             gh() {
               case "$2" in
                 */git/ref/heads/main) printf '%s\n' "$FF_CURRENT_BASE" ;;
@@ -62,7 +68,8 @@ final class VersionQualificationTest extends WorkflowGuardTestCase
                 'head' => ['ref' => 'other-branch' === $case ? 'feature' : 'changelog/version',
                     'sha' => 'stale-head' === $case ? $base : $head,
                     'repo' => ['full_name' => 'fork' === $case ? 'other/repo' : 'fixture/consumer']]];
-            self::guard($proof['steps'][0]['run'], $directory, [
+            $snapshotOutput = self::guard($proof['steps'][0]['run'], $directory, [
+                'GITHUB_JOB' => 'version-proof',
                 'FF_PR' => '17', 'FF_HEAD' => $head, 'FF_BASE' => $base,
                 'FF_EVENT' => 'managed-pr' === $case ? 'pull_request' : 'workflow_dispatch',
                 'FF_REF' => 'wrong-dispatch-ref' === $case ? 'refs/heads/main' : 'refs/heads/changelog/version',
@@ -75,6 +82,7 @@ final class VersionQualificationTest extends WorkflowGuardTestCase
                 'GH_REPO' => 'fixture/consumer', 'FF_CURRENT_BASE' => 'new-main' === $case ? $head : $base,
                 'FF_SNAPSHOT_JSON' => json_encode($snapshot, JSON_THROW_ON_ERROR),
             ], in_array($case, ['valid', 'managed-pr'], true) ? 0 : 1);
+            self::assertSame('', $snapshotOutput, $case);
         }
         $filesystem->dumpFile($directory . '/daemon-mock', <<<'BASH'
             php() { printf '%s\n' "$FF_PROOF_JSON"; }
@@ -96,6 +104,60 @@ final class VersionQualificationTest extends WorkflowGuardTestCase
                 'Only native valid managed proof for the exact base/head may select an artifact: ' . $case);
         }
         $filesystem->remove($directory . '/daemon-mock');
+    }
+
+    /** A newer main alone cannot retire the check. The open PR and its live branch must agree on a new head. */
+    public function testSupersededVersionRequiresAConfirmedReplacement(): void
+    {
+        $guard = self::workflow('repository-ci')['jobs']['version-proof']['steps'][0]['run'];
+        $directory = $this->workspace();
+        (new Filesystem())->dumpFile($directory . '/daemon-mock', <<<'BASH'
+            sleep() {
+              [[ "$1" == 20 ]] || return 71
+              FF_SNAPSHOT_JSON="$FF_UPDATED_JSON"
+            }
+            gh() {
+              case "$2" in
+                */git/ref/heads/main) echo "$FF_CURRENT_BASE" ;;
+                */git/ref/heads/changelog/version) echo "$FF_LIVE_HEAD" ;;
+                */pulls/17) echo "$FF_SNAPSHOT_JSON" ;;
+                *) return 71 ;;
+              esac
+            }
+            BASH);
+        $head = str_repeat('a', 40);
+        $current = str_repeat('c', 40);
+        $replacement = str_repeat('d', 40);
+        $pr = [
+            'state' => 'open', 'base' => ['ref' => 'main', 'sha' => $current],
+            'head' => ['ref' => 'changelog/version', 'sha' => $replacement, 'repo' => ['full_name' => 'fixture/consumer']],
+        ];
+        $updated = json_encode($pr, JSON_THROW_ON_ERROR);
+        $pr['head']['sha'] = $head;
+        $pending = json_encode($pr, JSON_THROW_ON_ERROR);
+        $environment = [
+            'GITHUB_JOB' => 'version-proof',
+            'FF_EVENT' => 'pull_request', 'FF_PR' => '17', 'FF_HEAD' => $head, 'FF_BASE' => str_repeat('b', 40),
+            'FF_ARTIFACT' => '', 'FF_REF' => 'refs/pull/17/merge', 'FF_RUN_HEAD' => str_repeat('e', 40),
+            'GH_REPO' => 'fixture/consumer', 'FF_CURRENT_BASE' => $current, 'FF_LIVE_HEAD' => $replacement,
+            'FF_SNAPSHOT_JSON' => $updated, 'FF_UPDATED_JSON' => $updated, 'GITHUB_STEP_SUMMARY' => $directory . '/summary',
+        ];
+        foreach ([$updated, $pending] as $initial) {
+            $output = self::guard($guard, $directory, [...$environment, 'FF_SNAPSHOT_JSON' => $initial], 0);
+            self::assertSame('superseded=true', trim($output));
+        }
+        foreach ([
+            ['GITHUB_JOB' => 'compiled'],
+            ['FF_SNAPSHOT_JSON' => $pending, 'FF_UPDATED_JSON' => $pending, 'FF_LIVE_HEAD' => $head],
+            ['FF_CURRENT_BASE' => 'invalid'], ['FF_LIVE_HEAD' => $head], ['FF_LIVE_HEAD' => 'invalid'],
+            ['FF_SNAPSHOT_JSON' => str_replace($replacement, 'invalid', $updated), 'FF_LIVE_HEAD' => 'invalid'],
+            ['FF_SNAPSHOT_JSON' => str_replace('open', 'closed', $updated)],
+            ['FF_SNAPSHOT_JSON' => str_replace('fixture', 'fork', $updated)],
+            ['FF_SNAPSHOT_JSON' => str_replace('main', 'release', $updated)],
+            ['FF_SNAPSHOT_JSON' => str_replace('version', 'feature', $updated)],
+        ] as $invalid) {
+            self::assertSame('', self::guard($guard, $directory, $invalid + $environment, 1));
+        }
     }
 
     /** A retry must bind both identifiers to the signed write or stop before invoking the CLI. */
@@ -406,6 +468,7 @@ final class VersionQualificationTest extends WorkflowGuardTestCase
                 'inputs' => ['version-pr' => $number],
                 'needs' => ['version-proof' => [
                     'result' => $parityExpected ? 'success' : ($versionExpected ? 'failure' : 'skipped'),
+                    'outputs' => ['verified' => $parityExpected ? 'true' : ''],
                 ]],
             ];
             $check = self::script(self::TYPED_INPUT, $directory, [
@@ -429,6 +492,45 @@ final class VersionQualificationTest extends WorkflowGuardTestCase
                 self::assertSame($parityExpected, $this->eligible($selector['if'], $context),
                     'Parity checkout, download and comparison require a final managed head from this repository.');
             }
+        }
+    }
+
+    /** A retired check must not start qualification or use the required check name. */
+    public function testSupersededVersionCannotQualifyAnArtifact(): void
+    {
+        $jobs = self::workflow('repository-ci')['jobs'];
+        $compiled = $jobs['compiled'];
+        $packaging = $jobs['packaging'];
+        self::assertContains('version-proof', $packaging['needs']);
+        self::assertSame('${{ needs.version-proof.outputs.superseded }}', $compiled['steps'][0]['env']['SUPERSEDED']);
+        foreach ([
+            ['success', 'true', '', true],
+            ['success', '', 'true', false],
+            ['success', '', '', false],
+            ['failure', 'true', '', false],
+        ] as [$result, $verified, $superseded, $qualify]) {
+            $context = [
+                'github' => ['event_name' => 'pull_request'],
+                'needs' => ['version-proof' => [
+                    'result' => $result,
+                    'outputs' => ['verified' => $verified, 'superseded' => $superseded],
+                ]],
+            ];
+            self::assertSame($qualify, $this->eligible($jobs['candidate']['if'], $context));
+            self::assertSame('true' !== $superseded, $this->eligible(trim(substr($packaging['if'], 3, -2)), $context));
+            foreach ($compiled['steps'] as $step) {
+                if (isset($step['if']) && 'cancelled()' !== $step['if']) {
+                    self::assertSame($qualify, $this->eligible($step['if'], $context));
+                }
+            }
+            $check = self::script(self::TYPED_INPUT, $this->workspace(), [
+                'FF_TYPED_CONTEXT' => json_encode($context, JSON_THROW_ON_ERROR),
+                'FF_TYPED_EXPRESSION' => trim(substr($compiled['name'], 3, -2)),
+            ], [], 0);
+            self::assertSame(
+                'true' === $superseded ? 'Superseded Version Snapshot' : 'Compiled CLI Matches Qualified Source',
+                $check['outputs']['value'],
+            );
         }
     }
 
@@ -463,7 +565,7 @@ final class VersionQualificationTest extends WorkflowGuardTestCase
             'IMPACT' => 'success', 'PACKAGING' => 'success', 'COMPONENTS' => 'success',
             'TESTS' => 'success', 'WINDOWS' => 'success', 'RUNTIME_SCOPE' => 'true', 'WINDOWS_SCOPE' => 'true',
             'MANAGED_DISPATCH' => 'false', 'VERSION_PR' => '0', 'PREPARE' => 'false',
-            'PROOF' => 'skipped', 'VERIFIED' => '', 'BUILD' => 'skipped', 'PLAN' => '', 'BUILT' => '',
+            'PROOF' => 'skipped', 'VERIFIED' => '', 'SUPERSEDED' => '', 'BUILD' => 'skipped', 'PLAN' => '', 'BUILT' => '',
             'CANDIDATE' => 'skipped', 'RUNTIME' => 'skipped', 'ARTIFACT_ID' => '', 'RUN_ID' => '',
         ];
         self::guard($run, $directory, $source, 0);
@@ -476,6 +578,17 @@ final class VersionQualificationTest extends WorkflowGuardTestCase
         }
         foreach (['PROOF', 'BUILD', 'CANDIDATE', 'RUNTIME'] as $gate) {
             self::guard($run, $directory, [...$source, $gate => 'failure'], 1);
+        }
+
+        $retired = [...$source, 'VERSION_PR' => '17', 'PROOF' => 'success', 'SUPERSEDED' => 'true', 'PACKAGING' => 'skipped'];
+        self::guard($run, $directory, $retired, 0);
+        foreach ([
+            'VERSION_PR' => '0', 'PROOF' => 'failure', 'VERIFIED' => 'true', 'SUPERSEDED' => '',
+            'BUILD' => 'success', 'PACKAGING' => 'success', 'CANDIDATE' => 'success', 'RUNTIME' => 'success',
+            'ARTIFACT_ID' => '123', 'RUN_ID' => '456', 'BUILT' => '789', 'IMPACT' => 'failure', 'COMPONENTS' => 'skipped',
+            'TESTS' => 'cancelled', 'WINDOWS' => 'failure',
+        ] as $key => $value) {
+            self::guard($run, $directory, [...$retired, $key => $value], 1);
         }
 
         $preview = [...$source, 'PREPARE' => 'true', 'BUILD' => 'success'];
