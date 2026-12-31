@@ -59,8 +59,10 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       verified: ${{ steps.proof.outputs.verified }}
+      superseded: ${{ steps.snapshot.outputs.superseded }}
     steps:
       - name: Verify the current repository PR snapshot before loading source
+        id: snapshot
         env: &snapshot
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -80,30 +82,54 @@ jobs:
             [[ "$FF_ARTIFACT" =~ ^[1-9][0-9]*$ ]]
           fi
           current=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
+          [[ "$current" =~ ^[0-9a-f]{40}$ ]]
           if test "$current" != "$FF_BASE"; then
-            echo "::error::PR #$FF_PR expected main at $FF_BASE but main is now $current. Wait for the version PR update."
+            if test "$GITHUB_JOB" != version-proof; then
+              echo '::error::Main advanced during final qualification. Only the replacement head can be approved.'
+              exit 1
+            fi
+            # A newer base alone cannot retire a head that could still merge.
+            echo "Main advanced to $current. Waiting for the trusted build to refresh PR #$FF_PR."
+            for ((attempt = 0; attempt <= 60; attempt++)); do
+              replacement=$(gh api "repos/$GH_REPO/pulls/$FF_PR" | jq -r --arg repo "$GH_REPO" '
+                select(.state == "open" and .base.ref == "main" and .head.ref == "changelog/version" and .head.repo.full_name == $repo) | .head.sha')
+              [[ "$replacement" =~ ^[0-9a-f]{40}$ ]]
+              if test "$replacement" != "$FF_HEAD"; then
+                test "$(gh api "repos/$GH_REPO/git/ref/heads/changelog/version" --jq .object.sha)" = "$replacement"
+                echo "::notice::PR #$FF_PR moved to $replacement. Only the new head can qualify."
+                echo superseded=true >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              if ((attempt < 60)); then sleep 20; fi
+            done
+            echo "::error::PR #$FF_PR still points to $FF_HEAD. Check version preparation on main."
             exit 1
           fi
           gh api "repos/$GH_REPO/pulls/$FF_PR" | jq -e --arg base "$FF_BASE" --arg head "$FF_HEAD" --arg repo "$GH_REPO" \
             '.state == "open" and .base.ref == "main" and .base.sha == $base and .head.sha == $head and .head.ref == "changelog/version" and .head.repo.full_name == $repo'
       - uses: actions/checkout@v7.0.1
+        if: &current-version steps.snapshot.outputs.superseded != 'true'
         with:
           ref: ${{ inputs.version-base || github.event.pull_request.base.sha }}
           path: runtime
           persist-credentials: false
       - uses: actions/checkout@v7.0.1
+        if: *current-version
         with:
           ref: ${{ inputs.version-head || github.event.pull_request.head.sha }}
           path: project
           fetch-depth: 0
           persist-credentials: false
       - uses: shivammathur/setup-php@2.41.0
+        if: *current-version
         with:
           php-version: '8.3'
           tools: composer:v2
           coverage: none
       - run: composer install --working-dir=runtime --no-plugins --no-scripts --prefer-dist --no-interaction --no-progress
+        if: *current-version
       - id: proof
+        if: *current-version
         env:
           FF_CHANGELOG_TOKEN: ${{ github.token }}
           FF_PR: ${{ inputs.version-pr || github.event.pull_request.number }}
@@ -271,8 +297,8 @@ jobs:
           CHANGELOG_PHAR_CANDIDATE: ${{ runner.temp }}/phar/changelog
 
   packaging:
-    needs: [impact, candidate]
-    if: ${{ always() && !cancelled() }}
+    needs: [impact, candidate, version-proof]
+    if: ${{ always() && !cancelled() && needs.version-proof.outputs.superseded != 'true' }}
     name: Fresh Composer Installations (${{ matrix.dependencies }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -641,7 +667,8 @@ jobs:
 
   compiled:
     name: >-
-      ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/changelog/version' &&
+      ${{ needs.version-proof.outputs.superseded == 'true' && 'Superseded Version Snapshot' ||
+          github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/changelog/version' &&
           !inputs.prepare-version && 'Manual Source Validation' || 'Compiled CLI Matches Qualified Source' }}
     needs: [impact, version-proof, phar-build, candidate, phar-runtime, packaging, component-compatibility, tests, windows]
     if: always()
@@ -660,6 +687,7 @@ jobs:
           PREPARE: ${{ inputs.prepare-version || false }}
           PROOF: ${{ needs.version-proof.result }}
           VERIFIED: ${{ needs.version-proof.outputs.verified }}
+          SUPERSEDED: ${{ needs.version-proof.outputs.superseded }}
           BUILD: ${{ needs.phar-build.result }}
           PLAN: ${{ needs.phar-build.outputs.status }}
           BUILT: ${{ needs.phar-build.outputs.artifact }}
@@ -680,10 +708,21 @@ jobs:
             exit 1
           fi
           test "$IMPACT" = success
-          test "$PACKAGING" = success
           test "$COMPONENTS" = success
           test "$TESTS" = success
           test "$WINDOWS" = success
+          if test "$SUPERSEDED" = true; then
+            test "$VERSION_PR" != 0
+            test "$PROOF" = success
+            test -z "$VERIFIED"
+            test "$BUILD" = skipped
+            test "$PACKAGING" = skipped
+            test "$CANDIDATE" = skipped
+            test "$RUNTIME" = skipped
+            test -z "$ARTIFACT_ID$RUN_ID$BUILT"
+            exit 0
+          fi
+          test "$PACKAGING" = success
           qualify=false
           if test "$VERSION_PR" != 0; then
             test "$PROOF" = success
@@ -714,7 +753,7 @@ jobs:
             test "$CANDIDATE" = skipped
             test "$RUNTIME" = skipped
           fi
-      - if: &final-head needs.version-proof.result == 'success'
+      - if: &final-head needs.version-proof.result == 'success' && needs.version-proof.outputs.verified == 'true'
         uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.version-head || github.event.pull_request.head.sha }}
