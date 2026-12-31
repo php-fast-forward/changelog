@@ -224,7 +224,7 @@ jobs:
           result-encoding: string
           script: |
             const { checkoutPaths } = require('./.changelog-runtime/.github/scripts/pr-checkout.cjs');
-            return await checkoutPaths({ github, context });
+            return await checkoutPaths({ github, context, core });
 
       - name: Check Out Consumer Data
         uses: actions/checkout@v7.0.1
@@ -238,9 +238,22 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
+      - name: Prepare Offline PR Comparison
+        if: steps.scope.outputs.prepare-diff == 'true'
+        uses: actions/github-script@v9.0.0
+        env:
+          FF_BASE: ${{ inputs.base-sha }}
+          FF_HEAD: ${{ inputs.head-sha }}
+          FF_TOKEN: ${{ secrets.token || github.token }}
+        with:
+          script: |
+            require('./.changelog-runtime/.github/scripts/pr-objects.cjs').prepare({ context, core });
+
       - name: Run The Shared Check Action
         id: operation
         uses: ./.changelog-runtime/.github/actions/check
+        env:
+          GIT_NO_LAZY_FETCH: '1'
         with:
           working-directory: project/${{ inputs.working-directory }}
           fragment-directory: ${{ inputs.fragment-directory }}

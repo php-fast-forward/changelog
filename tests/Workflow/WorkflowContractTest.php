@@ -43,9 +43,9 @@ final class WorkflowContractTest extends WorkflowTestCase
                 self::assertTrue(
                     in_array($step['name'], [
                         'Resolve Trusted Context And Immutable Comparison', 'Select Consumer Checkout',
-                        'Preserve The Contribution Gate Failure',
+                        'Prepare Offline PR Comparison', 'Preserve The Contribution Gate Failure',
                     ], true),
-                    'Only the snapshot guard, trusted path selector and gate-result step may execute inline code in the fork-data job.',
+                    'Only the snapshot guard, trusted checkout helpers and gate-result step may execute inline code in the fork-data job.',
                 );
             }
         }
