@@ -57,6 +57,7 @@ final class VersionPullRequestServiceTest extends TestCase
     #[TestWith([['existing' => true, 'pr_confirmation' => 'closed'], 7, 'a'])]
     #[TestWith([['existing' => true, 'pr_confirmation' => 'wrong_branch'], 7, 'a'])]
     #[TestWith([['existing' => true, 'pr_confirmation' => 'wrong_base_branch'], 7, 'a'])]
+    #[TestWith([['existing' => true, 'pr_confirmation' => 'stale_base', 'base_race' => true], 7, 'a'])]
     #[TestWith([['existing' => true, 'bound_close_on_read' => 2], 7, 'a'])]
     public function testBoundRefreshRejectsLostQualificationWithoutReplacement(
         array $settings,
@@ -71,14 +72,18 @@ final class VersionPullRequestServiceTest extends TestCase
         self::assertSame([], $this->writes('pulls'));
     }
 
-    /** A still-open qualified PR is updated through its bound PATCH identity, including a resolved title. */
-    public function testBoundRefreshUpdatesOnlyQualifiedPullRequest(): void
+    /** A qualified PR can be refreshed even when its base snapshot lags the live branch. */
+    #[TestWith([null])]
+    #[TestWith(['stale_base'])]
+    public function testBoundRefreshUpdatesOnlyQualifiedPullRequest(?string $confirmation): void
     {
-        $result = $this->synchronizeFixture(['existing' => true], new VersionPullRequestInput(
-            expectedPullRequest: 7, expectedHeadSha: str_repeat('a', 40),
-        ));
+        $result = $this->synchronizeFixture(
+            ['existing' => true, 'pr_confirmation' => $confirmation],
+            new VersionPullRequestInput(expectedPullRequest: 7, expectedHeadSha: str_repeat('a', 40)),
+        );
         self::assertSame('updated', $result->status);
         self::assertSame(7, $result->prNumber);
+        self::assertCount(1, $this->writes('pulls'));
         self::assertSame('PATCH', $this->writes('pulls')[0][0]);
         self::assertSame('/repos/owner/project/pulls/7', $this->writes('pulls')[0][1]);
     }
@@ -1095,6 +1100,10 @@ final class VersionPullRequestServiceTest extends TestCase
                         }
                     }
                     switch ($settings['pr_confirmation'] ?? null) {
+                        case 'stale_base':
+                            $confirmation['base']['sha'] = str_repeat('e', 40);
+
+                            break;
                         case 'stale_head':
                             $confirmation['head']['sha'] = str_repeat('a', 40);
 
