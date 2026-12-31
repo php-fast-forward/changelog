@@ -5,6 +5,44 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-31
+
+### Added
+
+- Adds an optional GitHub App integration that validates pull requests in selected public repositories with a Cloudflare Worker and a central GitHub Actions workflow. Consumers can receive a check on the proposed commit without adding a workflow to each repository. ([#168](https://github.com/php-fast-forward/changelog/pull/168))
+
+### Changed
+
+- Updates the six standalone GitHub workflow examples to use a published PHAR release and explains how to check for Renovate support. ([#154](https://github.com/php-fast-forward/changelog/pull/154), [#147](https://github.com/php-fast-forward/changelog/issues/147))
+- Explains how command syntax errors, invalid option values and pending changes affect CLI exit codes. ([#174](https://github.com/php-fast-forward/changelog/pull/174), [#171](https://github.com/php-fast-forward/changelog/issues/171))
+- Keeps runtime checkout settings and stale pull request checks consistent across the feedback workflow. ([#173](https://github.com/php-fast-forward/changelog/pull/173), [#169](https://github.com/php-fast-forward/changelog/issues/169))
+- Clarifies how to install the CLI, check a first contribution before and after committing it, and try the GitHub workflow with publication disabled. ([#156](https://github.com/php-fast-forward/changelog/pull/156), [#143](https://github.com/php-fast-forward/changelog/issues/143))
+- The reusable lifecycle now defines shared automation secrets and PR status permissions in one place, preserving each job's access. ([#152](https://github.com/php-fast-forward/changelog/pull/152), [#140](https://github.com/php-fast-forward/changelog/issues/140))
+- Clarifies how Composer and the six public GitHub Actions run the compiled CLI and what the packaging checks verify. ([#155](https://github.com/php-fast-forward/changelog/pull/155), [#145](https://github.com/php-fast-forward/changelog/issues/145))
+- Runs workflow, packaging, PHAR and quality checks as dedicated PHPUnit suites. Contributors can run all suites with `vendor/bin/phpunit` or select one through Composer. ([#167](https://github.com/php-fast-forward/changelog/pull/167), [#164](https://github.com/php-fast-forward/changelog/issues/164))
+- Reuses the verified release URL when previewing or repeating publication, keeping the same reported actions and tag checks. ([#166](https://github.com/php-fast-forward/changelog/pull/166), [#165](https://github.com/php-fast-forward/changelog/issues/165))
+- Clarifies how maintainers and agents verify the final version commit, release channel settings and branch and tag protections. ([#158](https://github.com/php-fast-forward/changelog/pull/158), [#146](https://github.com/php-fast-forward/changelog/issues/146))
+- Restores links to CLI setup, release channels, generated release files and the example workflow in the rendered guides. ([#157](https://github.com/php-fast-forward/changelog/pull/157), [#150](https://github.com/php-fast-forward/changelog/issues/150))
+- Avoids repeatedly parsing the same Markdown description during fragment validation and release rendering. ([#176](https://github.com/php-fast-forward/changelog/pull/176), [#172](https://github.com/php-fast-forward/changelog/issues/172))
+- Loads reusable workflow actions and trusted helpers from the exact running commit through GitHub self-repository references, removing separate runtime checkouts while preserving consumer revisions and operation contracts. Requires GitHub.com and Actions runner 2.336.0 or newer. Comment-only feedback no longer requests repository content access. ([#183](https://github.com/php-fast-forward/changelog/pull/183))
+- Uses PHP's native string increment to calculate the next version, preserving support for components larger than the platform integer limit. ([#151](https://github.com/php-fast-forward/changelog/pull/151), [#142](https://github.com/php-fast-forward/changelog/issues/142))
+- Keeps the repository's CI jobs in sync by sharing the version inputs, validation steps and checkout settings they have in common. ([#144](https://github.com/php-fast-forward/changelog/pull/144), [#139](https://github.com/php-fast-forward/changelog/issues/139))
+- Builds the release CLI once on the current main commit before preparing the signed version pull request. Its final check verifies the same artifact and reports when main has moved. ([#179](https://github.com/php-fast-forward/changelog/pull/179), [#178](https://github.com/php-fast-forward/changelog/issues/178))
+
+### Fixed
+
+- Prevents unrelated comments from stalling a queued Changelog App check on an ordinary pull request. The App still verifies waiver and maintenance approvals. ([#177](https://github.com/php-fast-forward/changelog/pull/177))
+- Selecting **Re-run all checks** in GitHub now starts a fresh Fast Forward Changelog check for the same commit, even when the repository has no Changelog workflow. ([#177](https://github.com/php-fast-forward/changelog/pull/177))
+- Uses the existing dispatcher App installation to verify the central workflow revision so GitHub’s rate limit for anonymous requests no longer blocks Changelog checks. ([#177](https://github.com/php-fast-forward/changelog/pull/177))
+- Keeps large pull request checks and feedback from downloading unrelated historical files while preserving rename detection and validation of inherited fragments. ([#182](https://github.com/php-fast-forward/changelog/pull/182), [#180](https://github.com/php-fast-forward/changelog/issues/180))
+- Rejects an empty PHAR candidate path during packaging checks so that a missing build cannot silently select the committed executable. ([#175](https://github.com/php-fast-forward/changelog/pull/175), [#170](https://github.com/php-fast-forward/changelog/issues/170))
+- PHAR qualification now reports missing or unexpected commands, arguments and options by comparing each build candidate with the source CLI. ([#160](https://github.com/php-fast-forward/changelog/pull/160), [#149](https://github.com/php-fast-forward/changelog/issues/149))
+- Prevents the development quality checks from hanging when a PHP subprocess writes large diagnostics to standard error. ([#163](https://github.com/php-fast-forward/changelog/pull/163), [#159](https://github.com/php-fast-forward/changelog/issues/159))
+- The required CLI check now rejects cancelled or incomplete qualification and distinguishes manual source checks from final version verification. ([#161](https://github.com/php-fast-forward/changelog/pull/161), [#148](https://github.com/php-fast-forward/changelog/issues/148))
+- Allows a qualified version PR to refresh when GitHub still reports an older base commit on the PR and the live branch matches the release plan. ([#185](https://github.com/php-fast-forward/changelog/pull/185))
+- Fixes a redirect setting that stopped the Cloudflare Worker before its first GitHub API request and prevented pull request checks from starting. ([#177](https://github.com/php-fast-forward/changelog/pull/177))
+- Fixes Composer PSR-4 warnings when loading the workflow test fixtures. ([#153](https://github.com/php-fast-forward/changelog/pull/153), [#141](https://github.com/php-fast-forward/changelog/issues/141))
+
 ## [0.8.0] - 2026-12-28
 
 ### Added
@@ -264,6 +302,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Portable fast-forward-changelog agent skill, consumer examples, focused guides and browsable phpDocumentor API documentation. ([#42](https://github.com/php-fast-forward/changelog/pull/42))
 - One managed version PR with configurable titles, deterministic consolidation and recoverable transactions, updating readable history and removing consumed fragments without adding tracked plan files. ([#42](https://github.com/php-fast-forward/changelog/pull/42))
 
+[0.9.0]: https://github.com/php-fast-forward/changelog/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/php-fast-forward/changelog/compare/v0.7.3...v0.8.0
 [0.7.3]: https://github.com/php-fast-forward/changelog/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/php-fast-forward/changelog/compare/v0.7.1...v0.7.2
