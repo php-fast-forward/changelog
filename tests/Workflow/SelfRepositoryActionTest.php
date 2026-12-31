@@ -69,6 +69,36 @@ final class SelfRepositoryActionTest extends WorkflowGuardTestCase
         self::assertSame('string', $step['with']['result-encoding']);
     }
 
+    /** Executes the selector to verify core and its preparation output cross the composite boundary. */
+    public function testSelectorForwardsOfflinePreparationOutput(): void
+    {
+        $action = self::action('checkout-scope');
+        $step = $action['runs']['steps'][0];
+        $script = str_replace(
+            '${{ github.action_path }}',
+            dirname(__DIR__, 2) . '/.github/actions/checkout-scope',
+            $step['env']['FF_CHECKOUT_SCRIPT'],
+        );
+        $prefix = <<<'JS'
+            context.payload = {pull_request: {
+              head: {ref: 'feature', sha: process.env.FF_HEAD}, base: {sha: process.env.FF_BASE}
+            }};
+            JS;
+        $result = self::script(
+            $prefix . 'core.setOutput("result", await (async () => {' . $step['with']['script'] . '})());',
+            $this->workspace(),
+            ['FF_CHECKOUT_SCRIPT' => $script, 'FF_OPERATION' => 'check',
+                'FF_REPOSITORY' => 'fixture/consumer', 'FF_FRAGMENT_DIRECTORY' => '.changelog',
+                'FF_CHANGELOG_FILE' => 'CHANGELOG.md', 'FF_GENERATED_FILES' => '[]',
+                'FF_HEAD' => str_repeat('a', 40), 'FF_BASE' => str_repeat('b', 40),
+                'FF_MANAGED_BRANCH' => 'changelog/version'],
+            [],
+            0,
+        );
+        self::assertSame(['prepare-diff' => 'true', 'result' => "/.changelog\n/CHANGELOG.md"], $result['outputs']);
+        self::assertSame([], $result['requests']);
+    }
+
     /** Preserves all verifier outputs and the same built-in token for manual recovery. */
     public function testDispatchHelperPreservesTheMetadataContract(): void
     {

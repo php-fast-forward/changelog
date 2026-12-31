@@ -171,6 +171,6 @@ runner. No Dockerfile, image builder or image publication remains in this projec
 The reusables resolve actions using `$/`, so GitHub downloads the trusted action
 tree at the running workflow commit instead of checking out `.changelog-runtime`.
 The archive includes the authentication and workflow helper actions plus only
-their two shared scripts; other development scripts remain excluded. Consumer
+their three shared scripts; other development scripts remain excluded. Consumer
 data checkouts and PHAR qualification retain their existing contracts. See
 [runner requirements](github-actions.md) before adopting this workflow version.

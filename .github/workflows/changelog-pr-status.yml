@@ -229,6 +229,13 @@ jobs:
           submodules: false
           lfs: false
 
+      - name: Prepare Offline PR Comparison
+        if: steps.scope.outputs.prepare-diff == 'true'
+        uses: $/.github/actions/pr-comparison
+        env:
+          FF_BASE: ${{ steps.snapshot.outputs.base }}
+          FF_HEAD: ${{ inputs.head-sha }}
+          FF_TOKEN: ${{ steps.auth.outputs.token }}
       - name: Validate And Render Feedback, Including Failed Contributions
         id: operation
         continue-on-error: true

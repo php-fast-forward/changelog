@@ -52,7 +52,8 @@ final class PackagingTest extends TestCase
         sort($github, SORT_STRING);
         $githubFiles = [...$actions, '.github/actions/checkout-scope/action.yml',
             '.github/actions/dependabot-dispatch/action.yml', '.github/actions/github-auth/action.yml',
-            '.github/scripts/dependabot-dispatch.cjs', '.github/scripts/pr-checkout.cjs'];
+            '.github/actions/pr-comparison/action.yml', '.github/scripts/dependabot-dispatch.cjs',
+            '.github/scripts/pr-checkout.cjs', '.github/scripts/pr-objects.cjs'];
         sort($githubFiles, SORT_STRING);
         self::assertSame($githubFiles, $github);
 
@@ -74,7 +75,8 @@ final class PackagingTest extends TestCase
                 $action,
             );
         }
-        foreach (['checkout-scope' => 'pr-checkout', 'dependabot-dispatch' => 'dependabot-dispatch'] as $action => $script) {
+        foreach (['checkout-scope' => 'pr-checkout', 'dependabot-dispatch' => 'dependabot-dispatch',
+            'pr-comparison' => 'pr-objects'] as $action => $script) {
             self::assertSame(
                 realpath($package . '/.github/scripts/' . $script . '.cjs'),
                 realpath($package . '/.github/actions/' . $action . '/../../scripts/' . $script . '.cjs'),

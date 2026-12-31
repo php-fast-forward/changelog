@@ -44,6 +44,67 @@ final class CheckoutWorkflowTest extends WorkflowGuardTestCase
         }
     }
 
+    /** Only the trusted runtime may prepare objects for the exact checkout before offline validation. */
+    public function testComparisonUsesTheExactConsumerSnapshot(): void
+    {
+        foreach (['check' => 'changelog', 'pr-status' => 'status'] as $operation => $jobName) {
+            $job = self::workflow('changelog-' . $operation)['jobs'][$jobName];
+            $scope = self::step($job, 'Select Consumer Checkout');
+            $checkout = self::step(
+                $job,
+                'check' === $operation ? 'Check Out Consumer Data' : 'Check Out Consumer Data Without Executing It',
+            );
+            $prepare = self::step($job, 'Prepare Offline PR Comparison');
+            $action = array_column($job['steps'], null, 'id')['operation'];
+            $order = array_flip(array_column($job['steps'], 'name'));
+            self::assertLessThan($order[$prepare['name']], $order[$checkout['name']]);
+            self::assertLessThan($order[$action['name']], $order[$prepare['name']]);
+            $scopeAction = self::action('checkout-scope');
+            $preparer = self::action('pr-comparison')['runs']['steps'][0];
+            self::assertSame('$/.github/actions/checkout-scope', $scope['uses']);
+            self::assertStringContainsString(
+                'checkoutPaths({ github, context, core })',
+                $scopeAction['runs']['steps'][0]['with']['script'],
+            );
+            self::assertSame(
+                '${{ steps.scope.outputs.prepare-diff }}',
+                $scopeAction['outputs']['prepare-diff']['value'],
+            );
+            self::assertSame("steps.scope.outputs.prepare-diff == 'true'", $prepare['if']);
+            self::assertSame('$/.github/actions/pr-comparison', $prepare['uses']);
+            self::assertSame('actions/github-script@v9.0.0', $preparer['uses']);
+            self::assertSame(
+                '${{ github.action_path }}/../../scripts/pr-objects.cjs',
+                $preparer['env']['FF_PR_OBJECTS_SCRIPT'],
+            );
+            self::assertSame(
+                'require(process.env.FF_PR_OBJECTS_SCRIPT).prepare({ context, core });',
+                trim($preparer['with']['script']),
+            );
+            self::assertSame('project', $checkout['with']['path']);
+            self::assertSame('${{ inputs.head-sha }}', $checkout['with']['ref']);
+            self::assertSame($checkout['with']['ref'], $scope['env']['FF_HEAD']);
+            self::assertSame(
+                'check' === $operation ? '${{ inputs.base-sha }}' : '${{ steps.snapshot.outputs.base }}',
+                $scope['env']['FF_BASE'],
+            );
+            self::assertSame(
+                'check' === $operation ? '${{ secrets.token || github.token }}' : '${{ steps.auth.outputs.token }}',
+                $checkout['with']['token'],
+            );
+            self::assertSame([
+                'FF_BASE' => $scope['env']['FF_BASE'],
+                'FF_HEAD' => $scope['env']['FF_HEAD'],
+                'FF_TOKEN' => $checkout['with']['token'],
+            ], $prepare['env']);
+            $tokenSteps = array_filter($job['steps'], static fn(array $step): bool => isset($step['env']['FF_TOKEN']));
+            self::assertSame([$prepare], array_values($tokenSteps));
+            self::assertSame('$/.github/actions/' . $operation, $action['uses']);
+            self::assertSame('1', $action['env']['GIT_NO_LAZY_FETCH']);
+            self::assertSame($scope['env']['FF_BASE'], $action['with']['check' === $operation ? 'since' : 'base-sha']);
+        }
+    }
+
     /** Checks local history, timeout budgets, fallback isolation and exact merge identity. */
     public function testPublicationChecksTheExactTargetAndFallback(): void
     {
@@ -161,13 +222,9 @@ final class CheckoutWorkflowTest extends WorkflowGuardTestCase
                 ),
             'Version must prove local fragment history or use a separate complete checkout at the same revision.',
         );
-        self::assertTrue(
-            '${{ steps.snapshot.outputs.version-head }}' === self::step(
-                $feedback['jobs']['status'], 'Select Consumer Checkout',
-            )['env']['FF_VERSION_HEAD']
-                && '1' === self::step(
-                    $feedback['jobs']['status'], 'Validate And Render Feedback, Including Failed Contributions',
-                )['env']['GIT_NO_LAZY_FETCH'],
+        self::assertSame(
+            '${{ steps.snapshot.outputs.version-head }}',
+            self::step($feedback['jobs']['status'], 'Select Consumer Checkout')['env']['FF_VERSION_HEAD'],
             'Only the trusted snapshot can mark an exact generated head for selective feedback.',
         );
     }

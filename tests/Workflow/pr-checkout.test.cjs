@@ -12,54 +12,72 @@ function fixture(overrides = {}, files = [{ filename: '.changelog/fix.md', statu
     FF_REPOSITORY: 'example/consumer', FF_GENERATED_FILES: '[]', FF_BASE: base, FF_HEAD: head,
     FF_MANAGED_BRANCH: 'changelog/version', ...overrides,
   };
-  const context = { repo: { owner: 'example', repo: 'consumer' }, payload: { pull_request: { head: { ref: 'fix' } } } };
+  const context = {
+    repo: { owner: 'example', repo: 'consumer' },
+    eventName: env.FF_OPERATION === 'pr-status' ? 'pull_request_target' : 'pull_request',
+    payload: { pull_request: { head: { ref: 'fix', sha: head }, base: { sha: base } } },
+  };
+  const outputs = {};
+  const core = { setOutput(name, value) { outputs[name] = value; } };
   const requests = [];
   const github = { rest: { repos: { compareCommitsWithBasehead: async request => {
     requests.push(request);
     return { data: { merge_base_commit: { sha: base }, files } };
   } } } };
-  return { github, context, env, requests };
+  return { github, context, env, core, outputs, requests };
 }
 
-test('checks and feedback keep only constant paths after the exact comparison', async () => {
-  for (const operation of ['check', 'pr-status']) {
-    const input = fixture({ FF_OPERATION: operation }, [
-      { filename: '.changelog/note.md', status: 'added' }, { filename: 'src/file', status: 'modified' },
-      { filename: '.changelog/AGENTS.md', status: 'modified' },
-    ]);
-    assert.equal(await checkoutPaths(input), patterns);
-    assert.deepEqual(input.requests, [{ owner: 'example', repo: 'consumer', basehead: `${base}...${head}`, page: 1, per_page: 1 }]);
-  }
-});
-
-test('custom paths, other repositories and generated output preserve full checkout', async () => {
-  for (const overrides of [
-    { FF_FRAGMENT_DIRECTORY: 'lib/.changelog' }, { FF_CHANGELOG_FILE: 'changelog.md' },
-    { FF_CHANGELOG_FILE: 'CHANGELOG.md\n/*' }, { FF_GENERATED_FILES: '["dist/tool"]' },
-    { FF_BASE: '' }, { FF_REPOSITORY: 'other/repo' }, { FF_MANAGED_BRANCH: 'fix' },
-  ]) {
-    const input = fixture(overrides);
-    assert.equal(await checkoutPaths(input), '');
-    assert.deepEqual(input.requests, []);
-  }
-});
-
-test('uncertain or historical comparisons keep all blobs', async () => {
-  for (const files of [
-    [], null, Array(300).fill({ filename: 'part', status: 'added' }),
-    [{ filename: 'unrelated', status: 'removed' }], [{ filename: 'other', status: 'renamed', previous_filename: 'old' }],
-    [{ filename: '.changelog/nested/AGENTS.md', status: 'modified' }],
-    [{ filename: '.changelog/old.md', status: 'modified' }], [{ filename: 'CHANGELOG.md', status: 'modified' }],
-  ]) assert.equal(await checkoutPaths(fixture({}, files)), '');
-  const input = fixture();
-  input.github.rest.repos.compareCommitsWithBasehead = async () => { throw new Error('unavailable'); };
+async function expectFullCheckout(input) {
   assert.equal(await checkoutPaths(input), '');
-  assert.equal(await checkoutPaths(fixture({ FF_BASE: 'c'.repeat(40) })), '');
-});
+  assert.deepEqual(input.outputs, {});
+  assert.deepEqual(input.requests, []);
+}
+
+for (const operation of ['check', 'pr-status']) {
+  test(operation + ' prepares the exact PR diff without consulting the REST file list', async () => {
+    for (const [eventBase, files] of [
+      [base, []],
+      [base, Array.from({ length: 301 }, (_, i) => ({ filename: 'part-' + i, status: 'added' }))],
+      [base, [{ filename: 'unrelated', status: 'removed' }, { filename: 'other', status: 'renamed', previous_filename: 'old' }]],
+      [base, [{ filename: '.changelog/old.md', status: 'modified' }, { filename: 'CHANGELOG.md', status: 'modified' }]],
+      ['c'.repeat(40), [{ filename: '.changelog/note.md', status: 'added' }]], // Diverged from the API merge base.
+    ]) {
+      const input = fixture({ FF_OPERATION: operation, FF_BASE: eventBase }, files);
+      input.context.payload.pull_request.base.sha = eventBase;
+      input.context.payload.pull_request.changed_files = files.length;
+      assert.equal(await checkoutPaths(input), patterns);
+      assert.deepEqual(input.outputs, { 'prepare-diff': 'true' });
+      assert.deepEqual(input.requests, []);
+    }
+  });
+
+  test(operation + ' keeps a full checkout outside the ordinary matching snapshot', async () => {
+    for (const overrides of [
+      { FF_FRAGMENT_DIRECTORY: 'lib/.changelog' }, { FF_CHANGELOG_FILE: 'changelog.md' },
+      { FF_CHANGELOG_FILE: 'CHANGELOG.md\n/*' }, { FF_GENERATED_FILES: '["dist/tool"]' },
+      { FF_BASE: '' }, { FF_REPOSITORY: 'other/repo' }, { FF_MANAGED_BRANCH: 'fix' },
+      { FF_BASE: 'c'.repeat(40) }, { FF_HEAD: 'd'.repeat(40) },
+    ]) {
+      await expectFullCheckout(fixture({ FF_OPERATION: operation, ...overrides }));
+    }
+    for (const pr of [
+      undefined, {}, { head: { ref: 'fix', sha: head } },
+      { head: { sha: head }, base: { sha: base } }, { head: { ref: 'fix' }, base: { sha: base } },
+    ]) {
+      const input = fixture({ FF_OPERATION: operation });
+      input.context.payload.pull_request = pr;
+      await expectFullCheckout(input);
+    }
+    const invalid = fixture({ FF_OPERATION: operation, FF_HEAD: 'main' });
+    invalid.context.payload.pull_request.head.sha = 'main';
+    await expectFullCheckout(invalid);
+  });
+}
 
 test('Dependabot only needs the base and never compares the live PR', async () => {
   const input = fixture({ FF_OPERATION: 'dependabot', FF_HEAD: '', FF_BASE: '' });
   assert.equal(await checkoutPaths(input), patterns);
+  assert.deepEqual(input.outputs, {});
   assert.deepEqual(input.requests, []);
   input.env.FF_FRAGMENT_DIRECTORY = 'module/.changelog';
   assert.equal(await checkoutPaths(input), '');
@@ -72,6 +90,7 @@ test('version preparation limits only the built-in tag-based inputs', async () =
   };
   const input = fixture(options);
   assert.equal(await checkoutPaths(input), patterns);
+  assert.deepEqual(input.outputs, {});
   assert.deepEqual(input.requests, []);
   for (const changes of [
     { FF_TEMPLATE: 'template.php' }, { FF_BASE_REF: 'main' }, { FF_WORKING_DIRECTORY: 'lib' },
@@ -89,10 +108,13 @@ test('post-version feedback requires a fresh managed snapshot and a simple conso
     return input;
   }
   for (const event of ['push', 'workflow_dispatch']) {
-    assert.equal(await checkoutPaths(snapshot(undefined, event)), patterns);
+    const input = snapshot(undefined, event);
+    assert.equal(await checkoutPaths(input), patterns);
+    assert.deepEqual(input.outputs, {});
+    assert.deepEqual(input.requests, [{ owner: 'example', repo: 'consumer', basehead: base + '...' + head, page: 1, per_page: 1 }]);
   }
   for (const files of [
-    [deletion], [{ ...history, status: 'added' }, deletion], [history, { ...deletion, status: 'modified' }],
+    [], null, [deletion], [{ ...history, status: 'added' }, deletion], [history, { ...deletion, status: 'modified' }],
     [history, { ...deletion, previous_filename: 'old' }], [history, { ...deletion, filename: '.changelog/AGENTS.md' }],
     [history, { ...deletion, filename: '.changelog/nested/old.md' }], [history, { ...deletion, filename: 'src/file' }],
     [history, ...Array(299).fill(deletion)],
@@ -106,4 +128,8 @@ test('post-version feedback requires a fresh managed snapshot and a simple conso
     assert.equal(await checkoutPaths(input), '');
   }
   assert.equal(await checkoutPaths(snapshot(undefined, 'pull_request_target')), '');
+  const unavailable = snapshot();
+  unavailable.github.rest.repos.compareCommitsWithBasehead = async () => { throw new Error('unavailable'); };
+  assert.equal(await checkoutPaths(unavailable), '');
+  assert.deepEqual(unavailable.outputs, {});
 });

@@ -2,7 +2,7 @@ const paths = '/.changelog\n/CHANGELOG.md';
 const sha = /^[a-f0-9]{40}$/;
 
 // The caller always keeps full Git history. An empty pattern selects a full checkout.
-async function checkoutPaths({ github, context, env = process.env }) {
+async function checkoutPaths({ github, context, core, env = process.env }) {
   if (env.FF_FRAGMENT_DIRECTORY !== '.changelog' || env.FF_CHANGELOG_FILE !== 'CHANGELOG.md'
       || env.FF_REPOSITORY !== `${context.repo.owner}/${context.repo.repo}`) return '';
 
@@ -16,33 +16,31 @@ async function checkoutPaths({ github, context, env = process.env }) {
   if (!sha.test(env.FF_BASE) || !sha.test(env.FF_HEAD)) return '';
   const generated = env.FF_OPERATION === 'pr-status' && env.FF_VERSION_HEAD === 'true'
     && !context.payload.pull_request && ['push', 'workflow_dispatch'].includes(context.eventName);
-  if (!generated && (!context.payload.pull_request
-      || context.payload.pull_request.head.ref === env.FF_MANAGED_BRANCH)) return '';
+  if (!generated) {
+    const pr = context.payload.pull_request;
+    if (!pr?.head?.ref || pr.head.ref === env.FF_MANAGED_BRANCH
+        || pr.head.sha !== env.FF_HEAD || pr.base?.sha !== env.FF_BASE
+        || !['check', 'pr-status'].includes(env.FF_OPERATION)) return '';
+
+    // Only the local Git comparison sees every path in large or divergent PRs.
+    core.setOutput('prepare-diff', 'true');
+    return paths;
+  }
 
   try {
     const { data } = await github.rest.repos.compareCommitsWithBasehead({
       ...context.repo, basehead: `${env.FF_BASE}...${env.FF_HEAD}`, page: 1, per_page: 1,
     });
-    // GitHub caps the file list at 300. Renames and inherited notes can need old blobs
-    // after checkout discards its credentials, so only use a proven simple delta.
+    // The generated-version proof still requires a complete API comparison.
     if (data.merge_base_commit?.sha !== env.FF_BASE || !Array.isArray(data.files)
         || !data.files.length || data.files.length >= 300) return '';
     // Only updates of an existing changelog can avoid rename detection against
     // deleted notes. The PHAR still checks ownership and the signed transaction.
-    if (generated) {
-      const history = data.files.filter(file => file.filename === 'CHANGELOG.md');
-      return history.length === 1 && history[0].status === 'modified'
-        && data.files.every(file => !file.previous_filename && (file === history[0]
-          || (file.status === 'removed' && /^\.changelog\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$/.test(file.filename))))
-        ? paths : '';
-    }
-    for (const file of data.files) {
-      if (!file.filename || file.previous_filename || !['added', 'modified'].includes(file.status)
-          || file.filename === 'CHANGELOG.md' || file.filename === '.changelog'
-          || (file.filename.startsWith('.changelog/') && file.status !== 'added'
-              && file.filename !== '.changelog/AGENTS.md')) return '';
-    }
-    return paths;
+    const history = data.files.filter(file => file.filename === 'CHANGELOG.md');
+    return history.length === 1 && history[0].status === 'modified'
+      && data.files.every(file => !file.previous_filename && (file === history[0]
+        || (file.status === 'removed' && /^\.changelog\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$/.test(file.filename))))
+      ? paths : '';
   } catch {
     return '';
   }

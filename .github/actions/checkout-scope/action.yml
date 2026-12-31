@@ -5,6 +5,9 @@ outputs:
   result:
     description: Sparse checkout patterns, or an empty string for a complete checkout.
     value: ${{ steps.scope.outputs.result }}
+  prepare-diff:
+    description: Whether the checked-out PR comparison needs bounded local Git evidence.
+    value: ${{ steps.scope.outputs.prepare-diff }}
 
 runs:
   using: composite
@@ -17,4 +20,4 @@ runs:
         result-encoding: string
         script: |
           const { checkoutPaths } = require(process.env.FF_CHECKOUT_SCRIPT);
-          return await checkoutPaths({ github, context });
+          return await checkoutPaths({ github, context, core });

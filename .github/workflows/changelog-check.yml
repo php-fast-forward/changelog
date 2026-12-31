@@ -223,9 +223,18 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
+      - name: Prepare Offline PR Comparison
+        if: steps.scope.outputs.prepare-diff == 'true'
+        uses: $/.github/actions/pr-comparison
+        env:
+          FF_BASE: ${{ inputs.base-sha }}
+          FF_HEAD: ${{ inputs.head-sha }}
+          FF_TOKEN: ${{ secrets.token || github.token }}
       - name: Run The Shared Check Action
         id: operation
         uses: $/.github/actions/check
+        env:
+          GIT_NO_LAZY_FETCH: '1'
         with:
           working-directory: project/${{ inputs.working-directory }}
           fragment-directory: ${{ inputs.fragment-directory }}

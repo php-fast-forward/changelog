@@ -3,4 +3,4 @@
 paths:
   .github/workflows/*.yml:
     ignore:
-      - '^specifying action "\$/\.github/actions/(check|checkout-scope|dependabot|dependabot-dispatch|github-auth|history|pr-status|publish|version)" in invalid format because ref is missing\.'
+      - '^specifying action "\$/\.github/actions/(check|checkout-scope|dependabot|dependabot-dispatch|github-auth|history|pr-comparison|pr-status|publish|version)" in invalid format because ref is missing\.'

@@ -9,6 +9,7 @@
 /.github/actionlint.yaml export-ignore
 /.github/scripts/*      export-ignore
 /.github/scripts/pr-checkout.cjs -export-ignore
+/.github/scripts/pr-objects.cjs -export-ignore
 /.github/scripts/dependabot-dispatch.cjs -export-ignore
 /.github/ISSUE_TEMPLATE export-ignore
 /.github/FUNDING.yml    export-ignore

@@ -167,9 +167,9 @@ ordinary adoption.
 authentication helper used only from the trusted runtime. It selects the
 default/custom token or creates a repository-scoped App token inside the job;
 it does not expose tokens as workflow outputs or alter PR-head permissions.
-The internal `checkout-scope` and `dependabot-dispatch` actions load the existing
+The internal `checkout-scope`, `pr-comparison` and `dependabot-dispatch` actions load the existing
 trusted scripts through `github.action_path`, independently of the consumer
-workspace. Their action metadata, the authentication helper and those two
+workspace. Their action metadata, the authentication helper and those three
 scripts are included in the shared distribution archive.
 
 Runtime code and action implementations stay in their current paths. Resources

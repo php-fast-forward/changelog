@@ -34,7 +34,7 @@ final class WorkflowContractTest extends WorkflowTestCase
                     in_array($step['uses'], [
                         'actions/github-script@v9.0.0', 'actions/checkout@v7.0.1',
                         '$/.github/actions/github-auth', '$/.github/actions/checkout-scope',
-                        '$/.github/actions/pr-status',
+                        '$/.github/actions/pr-comparison', '$/.github/actions/pr-status',
                     ], true),
                     'Fork data must never introduce a consumer action or an unreviewed executable dependency.',
                 );
@@ -43,9 +43,9 @@ final class WorkflowContractTest extends WorkflowTestCase
                 self::assertTrue(
                     in_array($step['name'], [
                         'Resolve Trusted Context And Immutable Comparison', 'Select Consumer Checkout',
-                        'Preserve The Contribution Gate Failure',
+                        'Prepare Offline PR Comparison', 'Preserve The Contribution Gate Failure',
                     ], true),
-                    'Only the snapshot guard, trusted path selector and gate-result step may execute inline code in the fork-data job.',
+                    'Only the snapshot guard, trusted checkout helpers and gate-result step may execute inline code in the fork-data job.',
                 );
             }
         }

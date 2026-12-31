@@ -84,17 +84,30 @@ ordinary autocommit is not a native generated release transaction.
 
 ### Pull request checkout
 
-Check and Feedback keep the complete commit history and tags. With the default
-paths, a direct comparison between the supplied base and head can limit the
-working tree to `.changelog` and `CHANGELOG.md`. The selector uses the trusted
-workflow revision and the job token to read the [commit comparison](https://docs.github.com/en/rest/commits/commits#compare-two-commits).
-The same Git and PR validation still runs against the original SHAs.
+For ordinary PRs with the default layout, Check and Feedback keep the full
+commit history and tags but check out only `.changelog` and `CHANGELOG.md`.
+This sparse checkout requires the exact base and head SHAs from the PR event.
+Git compares all paths locally, even when the branches have diverged or the
+PR exceeds the [comparison API's 300-file limit](https://docs.github.com/en/rest/commits/commits#compare-two-commits).
 
-A full checkout remains the default for custom paths, generated outputs,
-divergent branches, unavailable comparisons, 300 or more changed files,
-removals, renames and edits to inherited notes or history.
-Dependabot reads the base with the same path restriction for the default layout
-and creates its fragment through the API.
+The workflow fetches only the missing Git blobs in one batch. These cover
+fragments at the event base, Git metadata (`.gitattributes` and `.gitmodules`)
+and possible renames. Submodule repositories are never cloned by this step.
+When a PR both adds and deletes files, Git may need their contents to detect
+a rename even if the file changed. The fetch uses the existing checkout token
+outside the consumer repository.
+
+Before running the Action, the workflow verifies the full three-dot diff
+(`base...head`) offline with `--find-renames`. Git compares the common ancestor
+of the two commits with the PR head. The job stops if the checkout has the wrong
+head, the history is shallow, required objects are missing or the comparison fails.
+
+Check and Feedback still use a full checkout for direct PR events on the
+managed branch, custom paths or configured generated outputs. The same applies
+when the requested revisions differ from the PR event.
+
+With the default layout, Dependabot reads only `.changelog` and `CHANGELOG.md`
+at the base commit and creates its fragment through the API.
 
 Version preparation with `source: tags`, the built-in template, `HEAD` and
 the default paths keeps all commits and tags, the current changelog files
@@ -102,10 +115,13 @@ and historical blobs below 64 KiB. It checks fragment history offline.
 Missing objects trigger a clean full checkout at the same commit. Custom
 paths, other history sources and generated outputs retain full checkouts.
 
-After preparation, feedback can use the limited paths for the exact open
-Bot PR in the same repository when it updates an existing changelog and
-only removes consumed fragment paths. The signed transaction still has
-to pass validation. Direct PR events for managed heads keep full checkouts.
+Feedback after version preparation on a push or manual dispatch follows a
+separate rule. It can use a sparse checkout for the exact open Bot PR in the
+same repository if the supplied base is the merge base and the API returns a
+complete comparison with fewer than 300 changed files. The only allowed changes
+are an update to the existing changelog and deletions of consumed fragments.
+Otherwise Feedback uses a full checkout. The signed transaction still has to
+pass validation.
 
 Publication uses the same eligibility rules as version preparation. It
 checks out the exact merge commit and retains historical blobs below
