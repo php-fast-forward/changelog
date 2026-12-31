@@ -35,8 +35,9 @@ verified human maintenance policy described in [policies](policies.md).
 | --- | --- |
 | Contribution PR | Read-only contribution check, exact-head status and sticky feedback from trusted code. |
 | Dependabot PR | A verified dependency fragment, followed by validation of the resulting head. |
-| Push to `main` | Qualify source and one canonical PHAR, then create or refresh `changelog/version` with those exact bytes. |
-| Merge of that version PR | Verify the approved merge and publish its tag/release. Major-branch promotion consumes a separate release event. |
+| Push to `main` or manual preparation on `main` | Check the source and preview the plan. For a pending release, build one PHAR, test it, then create or update `changelog/version` with those exact bytes. |
+| Managed PR event or explicit CI run on `changelog/version` | Verify the signed head, current base, build evidence and committed executable without rebuilding. |
+| Merge of a version PR | Verify the approved merge and publish the release and tag. History-only maintenance creates neither. Major-branch promotion consumes a separate release event. |
 
 The [automation map](automation-map.md) lists the repository CI, documentation
 and lifecycle jobs. The lifecycle uses the public composite Actions;
@@ -45,8 +46,8 @@ Version and publication share a concurrency group and do not cancel each other.
 
 This repository enables publication for an approved merged version PR.
 Preparing that PR alone creates no release. Maintainers review its exact head,
-central history and fragment deletions before merging. Consumer examples start
-with `publish: false`; see [the lifecycle](reusable-lifecycle.md).
+central history, fragment deletions and `dist/changelog` before merging.
+Consumers can set `publish: false` for a trial. See [the lifecycle](reusable-lifecycle.md).
 
 ## Credentials and maintenance
 
@@ -114,12 +115,11 @@ No PHP updater, checkout or manual arbitrary-SHA dispatch remains.
 ### Before merging a version PR
 
 Wait for **Compiled CLI Matches Qualified Source** on the current PR head.
-The similarly named `qualify-version` job runs on the source branch. It prepares
-an artifact for the signed refresh and can finish after the PR first appears.
-Inspect the final run and confirm **Require Exact Final Head Parity** succeeded.
-If the head changes, check the new commit. If refresh fails, inspect the open
-PR, its base and the failed step before considering recovery. Never merge an
-intermediate commit to restart the process.
+Open that run and confirm **Require Exact Final Head Parity** succeeded.
+The check on `main` alone cannot establish what the signed PR contains.
+If the head changes, check the new commit. If the base moves or the original
+artifact cannot be verified, follow the [PHAR recovery steps](phar.md)
+before considering a merge.
 
 ### Repository protections
 

@@ -47,7 +47,6 @@ final class RepositoryWorkflowTest extends WorkflowGuardTestCase
     {
         $lifecycle = self::workflow('changelog');
         $repository = self::workflow('repository-changelog');
-        $repositoryCi = self::workflow('repository-ci');
 
         self::assertTrue(
             [
@@ -69,30 +68,6 @@ final class RepositoryWorkflowTest extends WorkflowGuardTestCase
         );
         $repositoryCheck = $repository['jobs']['check'];
         $repositoryLifecycle = $repository['jobs']['changelog'];
-        $nativeVersion = self::step($repository['jobs']['version'], 'Prepare the signed version PR without compiling');
-        self::assertTrue(
-            '${{ jobs.compiled.outputs.artifact }}' === $repositoryCi['on']['workflow_call']['outputs']['artifact']['value']
-                && '${{ needs.candidate.outputs.artifact }}' === $repositoryCi['jobs']['compiled']['outputs']['artifact']
-                && str_contains($nativeVersion['run'], 'php bin/changelog github version')
-                && str_contains($nativeVersion['run'], '--generated-files=')
-                && str_contains($nativeVersion['if'], "steps.existing.outputs.reused != 'true'")
-                && str_contains(
-                    $repository['jobs']['version']['outputs']['head-sha'],
-                    'steps.existing.outputs.head-sha',
-                )
-                && str_contains(
-                    self::step(
-                        $repository['jobs']['refresh-version'],
-                        'Refresh the same signed version transaction',
-                    )['run'],
-                    '--pull-request="$FF_PR" --expected-head-sha="$FF_HEAD"',
-                )
-                && 'version' === $repository['jobs']['qualify-version']['needs']
-                && ['version', 'qualify-version'] === $repository['jobs']['refresh-version']['needs']
-                && '${{ needs.refresh-version.outputs.head-sha }}' === $repository['jobs']['feedback']['with']['head-sha']
-                && '${{ github.sha }}' === $repository['jobs']['feedback']['with']['base-sha'],
-            'Only a signed managed PR may enter qualification; the native writer retains generated-file ownership and final-head feedback.',
-        );
         self::assertTrue(
             'Repository: Changelog' === $repository['name']
                 && 'Check Contribution' === $repositoryCheck['name']
@@ -106,10 +81,6 @@ final class RepositoryWorkflowTest extends WorkflowGuardTestCase
         self::assertTrue(
             './.github/workflows/changelog.yml' === $repositoryLifecycle['uses']
                 && str_contains($repositoryLifecycle['if'], "github.event_name == 'pull_request_target'")
-                && str_contains(
-                    $repositoryLifecycle['if'],
-                    'inputs.dependabot-pull-request || inputs.dependabot-head-sha',
-                )
                 && '${{ fromJSON(format(\'{0}\', inputs.dependabot-pull-request || 0)) }}' === $repositoryLifecycle['with']['dependabot-pull-request']
                 && false === $repositoryLifecycle['with']['prepare-release']
                 && true === $repositoryLifecycle['with']['publish']
@@ -126,6 +97,108 @@ final class RepositoryWorkflowTest extends WorkflowGuardTestCase
                 && true === $repositoryCheck['concurrency']['cancel-in-progress'],
             'Only the read-only check caller may hold a cancellation lock; trusted facade calls must delegate their locks.',
         );
+    }
+
+    /** Follow the qualified artifact and optional preview snapshot through one signed write. */
+    public function testVersionWriterUsesTheQualifiedMainBuild(): void
+    {
+        $jobs = self::workflow('repository-changelog')['jobs'];
+        $ci = self::workflow('repository-ci');
+        self::assertArrayNotHasKey('qualify-version', $jobs);
+        self::assertArrayNotHasKey('refresh-version', $jobs);
+        self::assertSame('./.github/workflows/repository-ci.yml', $jobs['quality']['uses']);
+        self::assertSame('boolean', $ci['on']['workflow_call']['inputs']['prepare-version']['type']);
+        self::assertFalse($ci['on']['workflow_call']['inputs']['prepare-version']['default']);
+        $outputs = $ci['on']['workflow_call']['outputs'];
+        self::assertSame('${{ jobs.compiled.outputs.artifact }}', $outputs['artifact']['value']);
+        self::assertSame('${{ needs.candidate.outputs.artifact }}', $ci['jobs']['compiled']['outputs']['artifact']);
+        foreach (['pull-request', 'head-sha', 'maintenance'] as $key) {
+            self::assertSame('${{ jobs.phar-build.outputs.' . $key . ' }}', $outputs[$key]['value']);
+            self::assertStringContainsString('steps.plan.outputs.' . $key, $ci['jobs']['phar-build']['outputs'][$key]);
+        }
+        self::assertArrayNotHasKey('prepare-version', $ci['on']['workflow_dispatch']['inputs']);
+        self::assertSame('${{ github.ref == \'refs/heads/main\' }}', $jobs['quality']['with']['prepare-version']);
+
+        $version = $jobs['version'];
+        self::assertSame('quality', $version['needs']);
+        self::assertStringContainsString("needs.quality.outputs.artifact != ''", $version['if']);
+        self::assertSame('changelog-${{ github.repository }}-main', $version['concurrency']['group']);
+        self::assertFalse($version['concurrency']['cancel-in-progress']);
+        $steps = $version['steps'];
+        self::assertSame('base', $steps[0]['id']);
+        foreach (array_slice($steps, 1) as $step) {
+            self::assertSame("steps.base.outputs.current == 'true'", $step['if']);
+        }
+        $downloads = array_filter($steps, static fn(array $step): bool => str_starts_with(
+            $step['uses'] ?? '',
+            'actions/download-artifact@',
+        ));
+        self::assertCount(1, $downloads);
+        self::assertSame('${{ needs.quality.outputs.artifact }}', reset($downloads)['with']['artifact-ids']);
+        $stage = self::step($version, 'Stage the qualified executable as data');
+        self::assertSame('${{ needs.quality.outputs.maintenance }}', $stage['env']['FF_MAINTENANCE']);
+        $native = self::step($version, 'Prepare the signed version PR');
+        self::assertSame('${{ needs.quality.outputs.pull-request }}', $native['env']['FF_PR']);
+        self::assertSame('${{ needs.quality.outputs.head-sha }}', $native['env']['FF_HEAD']);
+        $scripts = implode("\n", array_column($steps, 'run'));
+        self::assertSame(1, substr_count($scripts, 'php bin/changelog github version'));
+        self::assertStringContainsString('--generated-files=', $native['run']);
+        self::assertSame('${{ needs.version.outputs.head-sha }}', $jobs['feedback']['with']['head-sha']);
+        self::assertSame('${{ github.sha }}', $jobs['feedback']['with']['base-sha']);
+    }
+
+    /** The current source must still match the qualified commit after acquiring the release lock. */
+    public function testWriterRejectsASupersededOrInvalidMain(): void
+    {
+        $version = self::workflow('repository-changelog')['jobs']['version'];
+        $check = self::step($version, 'Skip a qualification superseded by a newer main');
+        $directory = $this->workspace();
+        (new Filesystem())->dumpFile($directory . '/daemon-mock', 'gh() { echo "$FF_CURRENT_BASE"; }');
+        $base = str_repeat('b', 40);
+        $environment = [
+            'GH_REPO' => 'fixture/consumer',
+            'QUALIFIED_BASE' => $base,
+            'GITHUB_STEP_SUMMARY' => $directory . '/summary',
+        ];
+        $run = "set -e\n" . $check['run'];
+        foreach ([$base => 'current=true', str_repeat('c', 40) => 'current=false', 'bad' => ''] as $sha => $expected) {
+            $status = '' === $expected ? 1 : 0;
+            $output = self::guard($run, $directory, [...$environment, 'FF_CURRENT_BASE' => $sha], $status);
+            self::assertSame($expected, trim($output));
+        }
+    }
+
+    /** The writer may replace a tracked executable only with the downloaded regular file. */
+    public function testStagingPreservesExecutableModeAndRejectsLinks(): void
+    {
+        $version = self::workflow('repository-changelog')['jobs']['version'];
+        $stage = self::step($version, 'Stage the qualified executable as data');
+        self::assertSame('${{ needs.quality.outputs.maintenance }}', $stage['env']['FF_MAINTENANCE']);
+        $directory = $this->workspace();
+        $filesystem = new Filesystem();
+        $filesystem->dumpFile($directory . '/daemon-mock', <<<'BASH'
+            git() {
+              [[ "$*" == 'ls-tree HEAD -- dist/changelog' ]] || return 71
+              printf '%s blob abc\tdist/changelog\n' "$FF_MODE"
+            }
+            BASH);
+        $tracked = $directory . '/dist/changelog';
+        $candidate = $directory . '/phar/changelog';
+        $filesystem->dumpFile($tracked, 'prior');
+        $filesystem->dumpFile($candidate, 'qualified');
+        $environment = ['RUNNER_TEMP' => $directory, 'FF_MODE' => '100755', 'FF_MAINTENANCE' => 'false'];
+        $maintenance = [...$environment, 'FF_MAINTENANCE' => 'true'];
+        self::guard($stage['run'], $directory, [...$environment, 'FF_MAINTENANCE' => ''], 1);
+        self::guard($stage['run'], $directory, [...$environment, 'FF_MODE' => '100644'], 1);
+        self::guard($stage['run'], $directory, $maintenance, 1);
+        self::assertStringEqualsFile($tracked, 'prior');
+        self::guard($stage['run'], $directory, $environment, 0);
+        self::assertStringEqualsFile($tracked, 'qualified');
+        self::assertTrue(is_executable($tracked));
+        self::guard($stage['run'], $directory, $maintenance, 0);
+        $filesystem->rename($candidate, $directory . '/other');
+        $filesystem->symlink($directory . '/other', $candidate);
+        self::guard($stage['run'], $directory, $environment, 1);
     }
 
     /** Checks that versioning and publication share a lock independent of feedback and fragments. */
@@ -218,8 +291,6 @@ final class RepositoryWorkflowTest extends WorkflowGuardTestCase
     /** Checks the smoke job uses the local compiled runtime on the contributor revision. */
     public function testActionSmokeRunsOnlyForPullRequests(): void
     {
-        $repositoryCi = self::workflow('repository-ci');
-
         $actionWorkflow = self::workflow('repository-action');
         $composite = $actionWorkflow['jobs']['composite-action'];
         self::assertTrue(
@@ -230,7 +301,6 @@ final class RepositoryWorkflowTest extends WorkflowGuardTestCase
                 && './.github/actions/history' === self::step(
                     $composite, 'Verify Composite Action Invocation And Runner Outputs',
                 )['uses']
-                && '${{ inputs.version-head || github.event.pull_request.head.sha || github.sha }}' === $repositoryCi['jobs']['phar-build']['steps'][0]['with']['ref']
                 && !isset($composite['needs'])
                 && 0 === count(
                     array_filter($composite['steps'], static fn(array $step): bool => str_starts_with(

@@ -48,23 +48,24 @@ contracts. These names distinguish ownership without changing consumer paths.
 | Repository workflow | Trigger and purpose |
 | --- | --- |
 | [`repository-app-check.yml`](https://github.com/php-fast-forward/changelog/blob/main/.github/workflows/repository-app-check.yml) | The [Changelog App](github-app-validation.md) dispatches a job ID for a selected public repository. The central runner validates the PR and the App reports the result on the consumer commit. |
-| [`repository-ci.yml`](https://github.com/php-fast-forward/changelog/blob/main/.github/workflows/repository-ci.yml) | PR, push and manual checks for this package: quality, tests, coverage and installed-runtime fixtures. |
+| [`repository-ci.yml`](https://github.com/php-fast-forward/changelog/blob/main/.github/workflows/repository-ci.yml) | Runs source checks and consumer tests. During release preparation it builds and qualifies the PHAR on `main`. On the managed PR it verifies the committed executable against that artifact. |
 | [`repository-action.yml`](https://github.com/php-fast-forward/changelog/blob/main/.github/workflows/repository-action.yml) | PR-only smoke of the tracked PHAR through the actual composite Action, with read-only permissions and PR cache scope. Managed version approval additionally requires final-head compiled parity. |
 | [`repository-documentation.yml`](https://github.com/php-fast-forward/changelog/blob/main/.github/workflows/repository-documentation.yml) | Read-only PR, push and manual builds of Markdown guides and the phpDocumentor API; uploads a site artifact without publishing Pages or Wiki. |
 | [`repository-impact.yml`](https://github.com/php-fast-forward/changelog/blob/main/.github/workflows/repository-impact.yml) | Internal read-only helper for tests and documentation: classifies the complete immutable PR diff without hiding required checks. |
 | [`repository-changelog.yml`](https://github.com/php-fast-forward/changelog/blob/main/.github/workflows/repository-changelog.yml) | One caller for this package's contribution checks, trusted PR feedback, Dependabot fragments, version preparation and approved-merge publication. |
 | [`repository-release-channels.yml`](https://github.com/php-fast-forward/changelog/blob/main/.github/workflows/repository-release-channels.yml) | Select and promote the matching major branch with actions-tagger pinned to the reviewed v2.0.3 commit on published/edited stable releases; latest uses the upstream tag. The repository opt-in gates access to the configured environment. |
 
-The repository validates and refreshes the compiled CLI directly. It does not
-build or publish a Docker image; see [this repository's flow](self-changelog.md)
-and [compiled distribution](phar.md).
+For a pending release, `repository-changelog.yml` calls the reusable CI workflow
+on the current `main` commit. Only after the platform and consumer tests pass
+does the writer include the tested PHAR in the signed version PR. See the
+[release process](self-changelog.md) and [PHAR checks](phar.md).
 
-On a PR, changelog-only and editorial changes keep the required test contexts
-visible with a short explanation instead of reinstalling dependencies and running
-the package matrix. A version PR receives this treatment only when its actual
-paths qualify; its branch name grants no exemption. Guide and asset changes build
-documentation. Runtime, shipped resources, configuration, tooling and unclassified
-paths run all gates, as do main pushes, manual runs and unavailable comparisons.
+On ordinary PRs with only changelog or editorial changes, required checks explain
+why CI skips the package tests. Guide and asset changes build documentation.
+Runtime, shipped resources, configuration, tooling and unclassified paths run all
+checks, as do pushes to `main`, manual runs and unavailable comparisons.
+A PR from this repository's `changelog/version` branch always runs the full
+checks, even when the executable is unchanged.
 The independent contribution check still validates the exact version transaction
 and consumed fragments. A failed scope job fails the dependent validation contexts.
 
