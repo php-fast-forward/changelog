@@ -227,6 +227,9 @@ final class RepositoryWorkflowTest extends WorkflowGuardTestCase
                 && ['contents' => 'read'] === $actionWorkflow['permissions']
                 && '${{ github.event.pull_request.head.sha }}' === $composite['steps'][0]['with']['ref']
                 && false === $composite['steps'][0]['with']['persist-credentials']
+                && './.github/actions/history' === self::step(
+                    $composite, 'Verify Composite Action Invocation And Runner Outputs',
+                )['uses']
                 && '${{ inputs.version-head || github.event.pull_request.head.sha || github.sha }}' === $repositoryCi['jobs']['phar-build']['steps'][0]['with']['ref']
                 && !isset($composite['needs'])
                 && 0 === count(
