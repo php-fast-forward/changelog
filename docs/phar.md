@@ -31,10 +31,9 @@ box compile --no-parallel --sort-compiled-files --config="$RUNTIME/box.json"
 box verify "$RUNTIME/dist/changelog"
 ```
 
-This removes a real refresh cycle: Composer otherwise embeds the checkout SHA
-in its root metadata, so committing a compiled artifact changes the next build
-again. Stable staging, archive timestamps and sorted inputs let the refreshed
-commit converge. Box never enters the consumer or bundled dependency graph.
+Git-free staging keeps the checkout SHA out of Composer's root metadata.
+Stable archive timestamps and sorted inputs make builds reproducible. Box
+stays outside the consumer and bundled dependency graphs.
 
 The generated Box stub was tested first: discovery worked, but native
 `skill:install` rejected its `phar://` donor because the guarded inventory needs
@@ -63,7 +62,7 @@ also requires JSON, tokenizer and mbstring or its iconv-backed polyfill. Git
 operations need Git. Generated-file HTTP uploads require the supported cURL
 backend. The PHAR supplies neither an interpreter, extensions nor Git.
 
-## Qualification and guarded refresh
+## Check a local build
 
 Run `composer test:phar` from a development checkout to exercise the tracked
 `dist/changelog` in disposable projects. To check a specific build, set
@@ -77,74 +76,80 @@ For an explicit candidate, the `phar` suite also compares the command names
 exposed by the executable and the source CLI. CI passes the same build to the
 platform and packaging tests. Testing a candidate leaves the tracked file intact.
 
-`repository-ci.yml` compiles only for an open, native-verified managed version
-PR in this repository. Ordinary source PRs, main pushes and manual runs without
-that PR retain source quality, integration/component and fresh Composer packaging
-gates, using the tracked executable as the consumer fixture. They neither compile
-nor refresh it. Source service tests still use the complete development graph.
+## Build once on main
 
-After main's source gates pass, the lifecycle uses its trusted source CLI to
-prepare the signed `changelog/version` transaction with the existing executable.
-This bootstrap permits qualification without requiring an up-to-date PHAR to
-execute the new source workflow. A retry on the same source base first verifies
-the existing managed head through native signed ownership/status proof and reuses
-its exact PR/head outputs without running the writer. This preserves an executable
-already refreshed in that PR instead of replacing it with main's earlier bytes.
-A genuinely newer source base still requires normal planning and qualification.
-Before compilation, the qualification verifies
-current main, the open PR's repository/branch/base/head and native signed Bot
-ownership, plan hashes, modes and permitted scope. It executes this verification
-from the immutable main source checkout, with the PR checkout used as data.
+Ordinary PRs run the applicable source checks and use the tracked executable
+for packaging tests. They never build or update `dist/changelog`.
 
-The producer builds once per qualification. Its exact artifact ID is downloaded
-for PHP 8.3 on Linux, ARM and Windows, plus PHP 8.4/8.5 on Linux, and fresh
-local/global Composer consumer installations. Only successful source, runtime
-and packaging gates expose that artifact to the writer. The writer checks out
-the same immutable main base, stages only the executable and invokes the native
-source CLI again. It verifies the existing signed transaction before creating a
-signed descendant with history, fragment deletions and executable hashes in the
-same plan, preserving the PR identity. Superseded bases and unowned heads fail
-without overwriting them. Refresh passes the expected PR number and head into
-the native writer, which refuses a missing, closed or replaced PR before planning
-or mutation and rechecks that identity before writes. A bound refresh never creates
-a replacement PR. GitHub does not provide an atomic PR-state/ref transaction; a
-closure after the last check can still produce a reported conflict without granting
-creation authority. Publication keeps the same generated-file policy.
+1. **Plan the release.** A push to `main` or a manual run of
+   `repository-changelog.yml` on `main` without Dependabot recovery inputs
+   calls `repository-ci.yml` with `prepare-version` enabled. After the source
+   checks pass, CI verifies that the commit still heads `main` and previews
+   the version with the source CLI. An empty plan needs no build or PR.
+2. **Test one artifact.** For a release or history maintenance, Box builds the PHAR
+   once from that exact commit. The platform jobs download the same immutable
+   artifact by ID. They test PHP 8.3 on Linux x64, Linux ARM and Windows,
+   plus PHP 8.4 and 8.5 on Linux x64. The packaging jobs test local and global
+   Composer installations with the highest and lowest compatible dependencies.
+3. **Write one signed transaction.** After all checks pass, the writer takes
+   the shared release lock and checks `main` again. It downloads the qualified
+   artifact as data. The downloaded file and the tracked `dist/changelog`
+   must be regular files with no symlinks. The tracked file must already
+   have Git mode `100755`. For a release, the writer stages only that
+   executable. The source CLI creates or updates `changelog/version` with
+   the history, consumed fragment deletions and executable in the same signed
+   commit. There is no preliminary PR.
+
+For [history-only maintenance](version-pull-request.md), the writer leaves
+`dist/changelog` untouched. If it differs from the tested PHAR, the writer
+stops. Prepare a release first to bring the executable up to date.
+
+When the preview identifies an existing PR, the writer supplies the expected
+PR number and head to the CLI. It verifies signed ownership and rejects a
+missing, closed or replaced PR. GitHub can still report a conflict if the PR
+closes between the last check and the write. Inspect the live PR before retrying.
 
 ## Required check before merge
 
-Every PR into `main` must pass the GitHub Actions check
-`Compiled CLI Matches Qualified Source`. For ordinary PRs this check verifies
-the source and packaging results. For a version PR, look for two distinct runs.
+Every PR into `main` must pass **Compiled CLI Matches Qualified Source**.
+For ordinary PRs this check verifies the applicable source and packaging
+results. For a managed version PR, wait for the unprefixed check on its
+current head and confirm **Require Exact Final Head Parity** passed.
 
-1. On `main`, `qualify-version / Compiled CLI Matches Qualified Source` verifies
-   the candidate so the writer can refresh the executable. Keep the PR open.
-2. After the signed refresh, the writer dispatches Repository Tests on
-   `changelog/version` with the PR number and exact base and head SHAs.
-   This works even when a `GITHUB_TOKEN` write triggers no PR event.
-   The unprefixed check on that head repeats the ownership proof, build,
-   platform, packaging and source tests. It also compares the qualified
-   executable byte for byte with `dist/changelog` in the PR. A direct PR
-   event for the managed branch requires the same proof and comparison.
+The writer uses the workflow token with job-level `actions: write` to dispatch
+`repository-ci.yml` on `changelog/version` even when a Bot write generates
+no PR event. It passes `version-pr`, `version-head`,
+`version-base` and the original artifact ID in `version-artifact`. A direct
+managed PR event instead looks up the artifact from a trusted run for the
+same current `main` commit. Neither route recompiles the CLI.
 
-Wait for the unprefixed check on the current version head before merging.
-If qualification is cancelled, a required result is missing or the executable
-differs, inspect the failing job and rerun qualification for the current head.
-Dispatching the managed branch with incomplete inputs fails the check.
-Source-only dispatches on other refs report `Manual Source Validation`.
+Both routes verify the signed PR's ownership and the artifact's origin.
+In the run that built it, **quality / Compiled CLI Matches Qualified Source**
+must have passed on that same attempt. This confirms the platform and
+packaging results for the candidate. The final run repeats the full source,
+platform and packaging checks using that same artifact. It compares the
+committed `dist/changelog` byte for byte with the artifact, requires Git mode
+`100755` and rechecks the live base and head. A cancelled run, missing result
+or unexpected skip blocks approval.
+Source-only manual runs report **Manual Source Validation**.
 
-Qualifier concurrency groups include their parent run identity and remain separate
-from source validation, so a subsequent main push cannot cancel them or be cancelled
-by them. Freshness checks still reject qualification superseded by a new main.
+## Recover a failed version check
 
-The former App/autocommit source-PR refresh workflow is removed. There is no
-unsigned executable commit, new credential or environment requirement. Dispatch
-uses the existing workflow token with job-local `actions: write`. The PR-only
-composite Action smoke continues exercising the tracked executable; managed
-release approval additionally requires the final compiled parity check. PR-only Action/contribution workflows are not implicitly retriggered by these
-Bot writes; final runtime/packaging/source checks come from the explicit Tests
-run, and the native feedback publishes its own exact-head status. Public
-consumer Actions and reusable workflows retain their existing contracts.
+1. Inspect the open PR, its head and current `main`. Check the failed job,
+   original artifact ID and producer run. If the base moved, look for the
+   newer preparation run before retrying.
+2. If the producer failed or was cancelled, rerun the **entire**
+   `repository-changelog.yml` workflow on the current `main` without
+   Dependabot recovery inputs. Rerunning only failed jobs can leave results
+   from different attempts. Use the same recovery if the artifact expired,
+   its origin cannot be proved or the bytes differ. Correct the cause first.
+3. Dispatch final verification only on `changelog/version` with all four
+   matching inputs. The writer does this automatically after synchronization.
+   Review that head and wait for the required check there. Never
+   move a tag or publish a release to recover a failed check.
+
+The PR-only composite Action smoke and native PR feedback remain separate.
+The [publication policy](publication.md) still requires an approved merge.
 
 ## Distribution and GitHub Actions
 

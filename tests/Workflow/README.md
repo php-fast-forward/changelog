@@ -21,12 +21,21 @@ PHP unit tests separately cover validation, exact committed blobs, status writes
 failure output, policy and bounded Markdown previews.
 
 Repository validation uses the complete immutable PR diff, including deleted paths
-and file modes. Changelog-only changes, including a prepared version PR, keep the
-existing required check names with explicit successful no-op steps. Source,
-automation, shipped resources, tooling, unknown paths or an unavailable comparison
-run the full package gates. Guide changes build documentation; source and tool
-changes build the API as well. Main pushes and manual runs always validate fully.
-The contribution workflow still validates exact consolidation and fragment ownership.
+and file modes. On ordinary changelog-only PRs, required checks explain why they
+skip runtime tests. Source, automation, shipped resources, tooling, unknown paths
+or an unavailable comparison trigger the full package checks. Guide changes build
+documentation. Source and tool changes build the API as well. Pushes to `main`
+and manual runs always validate fully, as do PRs from this repository's
+`changelog/version` branch. The contribution workflow still validates
+exact consolidation and fragment ownership.
+
+For a [managed version PR](../../docs/phar.md), the fixtures verify that CI
+checks the signed head against a PHAR built on the current `main` commit.
+`QualifiedPharTest` runs the artifact selector with a simulated GitHub API.
+It covers automatic selection on a PR event, the exact artifact ID on explicit
+dispatch and rejection of expired artifacts or missing qualification evidence.
+`VersionQualificationTest` checks that the committed executable has Git mode
+`100755` and matches the qualified bytes without another build.
 
 The Node impact fixture exercises the real classifier and a disposable Git history:
 release deletions, guide assets, source mixed with history, renames, symlinks,

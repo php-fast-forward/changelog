@@ -20,6 +20,7 @@ final class WorkflowScriptTest extends WorkflowTestCase
         $environment = ['GITHUB_TOKEN' => false, 'GH_TOKEN' => false, 'GH_HOST' => false];
         if ('ci-impact.test.mjs' === $script) {
             $impact = self::workflow('repository-impact');
+            $environment['FF_MANAGED'] = 'false';
             $environment['FF_IMPACT_GUARD'] = self::step(
                 $impact['jobs']['impact'],
                 'Select Validation From Immutable PR Changes',
