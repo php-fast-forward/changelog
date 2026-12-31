@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-const full = (reason) => ({ runtime: true, documentation: true, reason });
+const full = (reason) => ({ runtime: true, documentation: true, windows: true, reason });
 
 /** Read complete, NUL-delimited Git records. Unknown paths and modes require all gates. */
 export function classifyDiff(raw) {
@@ -22,6 +22,7 @@ export function classifyDiff(raw) {
   }
 
   let documentation = false;
+  let runtime = false;
   for (let index = 0; index < records.length; index += 2) {
     const match = /^:(\d{6}) (\d{6}) [a-f0-9]+ [a-f0-9]+ ([ADM])$/.exec(records[index]);
     const path = records[index + 1];
@@ -42,11 +43,32 @@ export function classifyDiff(raw) {
       continue;
     }
 
-    // Shipped resources, source, tooling, configuration and future unknown paths stay fully tested.
+    // These fixtures exercise Linux orchestration; shared runtime and gate fixtures remain outside this list.
+    if (/^\.github\/actions\/(?:check|checkout-scope|dependabot(?:-dispatch)?|github-auth|history|pr-comparison|pr-status|publish|version)\/action\.yml$/.test(path)
+        || /^\.github\/workflows\/changelog(?:-(?:check|dependabot|history|pr-status|publish|version))?\.yml$/.test(path)
+        || [
+          '.github/workflows/repository-action.yml', '.github/workflows/repository-documentation.yml',
+          '.github/workflows/repository-app-check.yml', '.github/actionlint.yaml',
+          '.github/scripts/pr-checkout.cjs', '.github/scripts/pr-objects.cjs',
+          '.github/scripts/dependabot-dispatch.cjs',
+          'tests/Workflow/AuthenticationWorkflowTest.php', 'tests/Workflow/CheckoutWorkflowTest.php',
+          'tests/Workflow/DependencyWorkflowTest.php', 'tests/Workflow/FeedbackWorkflowTest.php',
+          'tests/Workflow/WorkflowContractTest.php', 'tests/Workflow/SelfRepositoryActionTest.php',
+          'tests/Workflow/PrObjectsTest.php', 'tests/Workflow/pr-checkout.test.cjs',
+          'tests/Workflow/pr-objects.test.cjs', 'tests/Workflow/dependabot-dispatch.test.cjs',
+        ].includes(path)) {
+      runtime = true;
+      documentation = true;
+      continue;
+    }
+
+    // Packaging, platform code, validation gates and future unknown paths stay fully tested.
     return full('Runtime, automation, packaging or unclassified inputs changed.');
   }
 
-  return { runtime: false, documentation, reason: documentation
+  return { runtime, documentation, windows: false, reason: runtime
+    ? 'Only proven Linux automation inputs changed; full Windows integration is not needed.'
+    : documentation
     ? 'Only guides or editorial files changed; build the documentation.'
     : 'Only changelog or editorial files changed; contribution validation remains active.' };
 }
@@ -73,10 +95,11 @@ export function detectImpact(event, base, head, git = execFileSync) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const result = detectImpact(process.env.FF_EVENT, process.env.FF_BASE_SHA, process.env.FF_HEAD_SHA);
-  appendFileSync(process.env.GITHUB_OUTPUT, `runtime=${result.runtime}\ndocumentation=${result.documentation}\n`);
+  appendFileSync(process.env.GITHUB_OUTPUT, `runtime=${result.runtime}\ndocumentation=${result.documentation}\nwindows=${result.windows}\n`);
   appendFileSync(process.env.GITHUB_STEP_SUMMARY,
     `### Repository validation scope\n\n${result.reason}\n\n`
     + `- Runtime, coverage and packaging: **${result.runtime ? 'run' : 'not needed'}**\n`
     + `- Documentation: **${result.documentation ? 'run' : 'not needed'}**\n`
+    + `- Full Windows unit/integration: **${result.windows ? 'run' : 'not needed'}**\n`
     + '- Changelog contribution and exact version-PR validation are independent and remain enabled.\n');
 }

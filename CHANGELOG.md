@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Uses PHP's native string increment to calculate the next version, preserving support for components larger than the platform integer limit. ([#151](https://github.com/php-fast-forward/changelog/pull/151), [#142](https://github.com/php-fast-forward/changelog/issues/142))
 - Keeps the repository's CI jobs in sync by sharing the version inputs, validation steps and checkout settings they have in common. ([#144](https://github.com/php-fast-forward/changelog/pull/144), [#139](https://github.com/php-fast-forward/changelog/issues/139))
 - Builds the release CLI once on the current main commit before preparing the signed version pull request. Its final check verifies the same artifact and reports when main has moved. ([#179](https://github.com/php-fast-forward/changelog/pull/179), [#178](https://github.com/php-fast-forward/changelog/issues/178))
+- Avoid full Windows Git and publication integration for proven Linux-only automation changes while preserving named checks, complete platform validation for runtime and release changes, and exact compiled artifact qualification. ([#187](https://github.com/php-fast-forward/changelog/pull/187))
 
 ### Fixed
 

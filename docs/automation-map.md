@@ -62,8 +62,11 @@ does the writer include the tested PHAR in the signed version PR. See the
 
 On ordinary PRs with only changelog or editorial changes, required checks explain
 why CI skips the package tests. Guide and asset changes build documentation.
-Runtime, shipped resources, configuration, tooling and unclassified paths run all
-checks, as do pushes to `main`, manual runs and unavailable comparisons.
+Known Linux automation and its dedicated workflow fixtures retain Linux checks
+without the unrelated Windows Git/publication suites. Their existing Windows
+contexts explain on Ubuntu that no Windows tests ran. Runtime, shipped resources,
+dependencies, packaging, shared fixtures, CI/release gates and unclassified paths
+run all checks, as do pushes to `main`, manual runs and unavailable comparisons.
 A PR from this repository's `changelog/version` branch always runs the full
 checks, even when the executable is unchanged.
 The independent contribution check still validates the exact version transaction
@@ -72,6 +75,9 @@ and consumed fragments. A failed scope job fails the dependent validation contex
 Common quality gates and 100% source-line coverage run on Ubuntu. Windows and ARM
 retain unit and real integration tests without repeating coverage or static tools.
 Windows integration uploads JUnit timings for measured performance investigations.
+The [scope policy](../.github/scripts/ci-impact.md) documents the narrow allowlist,
+conservative fallbacks and rollback. Version qualification always requires full
+Windows validation and preserves exact source/artifact parity.
 
 The internal caller separates read-only PR checks from trusted write events.
 Its `Check Contribution / Check Changelog` status is a consumer protection
