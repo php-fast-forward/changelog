@@ -9,6 +9,9 @@ on:
       documentation:
         description: Whether guide or API documentation inputs changed.
         value: ${{ jobs.impact.outputs.documentation }}
+      windows:
+        description: Whether full Windows unit and integration validation is required.
+        value: ${{ jobs.impact.outputs.windows }}
 
 permissions:
   contents: read
@@ -21,6 +24,7 @@ jobs:
     outputs:
       runtime: ${{ steps.scope.outputs.runtime }}
       documentation: ${{ steps.scope.outputs.documentation }}
+      windows: ${{ steps.scope.outputs.windows }}
     steps:
       - name: Check Out The Comparison History
         uses: actions/checkout@v7.0.1
@@ -46,7 +50,7 @@ jobs:
           fi
 
           if [[ "$FF_MANAGED" == true ]]; then
-            printf 'runtime=true\ndocumentation=true\n' >> "$GITHUB_OUTPUT"
+            printf 'runtime=true\ndocumentation=true\nwindows=true\n' >> "$GITHUB_OUTPUT"
             echo 'Validate the complete version PR even when the executable is unchanged.' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -57,7 +61,7 @@ jobs:
 
           if [[ ! "$FF_ENTRY" =~ ^100644\ blob\ ([a-f0-9]{40})$ ]]; then
             # First adoption has no protected helper yet; never substitute the PR copy.
-            printf 'runtime=true\ndocumentation=true\n' >> "$GITHUB_OUTPUT"
+            printf 'runtime=true\ndocumentation=true\nwindows=true\n' >> "$GITHUB_OUTPUT"
             echo 'Protected classifier unavailable or unsupported; run complete validation.' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -66,7 +70,13 @@ jobs:
           FF_DIRECTORY="$(mktemp -d "$RUNNER_TEMP/changelog-impact.XXXXXX")"
           FF_DIRECTORY="$(cd "$FF_DIRECTORY" && pwd -P)"
           FF_SCRIPT="$FF_DIRECTORY/classifier.mjs"
-          trap 'rm -f "$FF_SCRIPT"; rmdir "$FF_DIRECTORY"' EXIT
+          FF_OUTPUT="$FF_DIRECTORY/output"
+          trap 'rm -f "$FF_SCRIPT" "$FF_OUTPUT"; rmdir "$FF_DIRECTORY"' EXIT
           git --no-replace-objects cat-file blob "$FF_BLOB_SHA" > "$FF_SCRIPT"
 
-          node "$FF_SCRIPT"
+          GITHUB_OUTPUT="$FF_OUTPUT" node "$FF_SCRIPT"
+          # Protected classifiers predating Windows selection retain complete validation.
+          if ! grep -q '^windows=' "$FF_OUTPUT"; then
+            printf 'windows=true\n' >> "$FF_OUTPUT"
+          fi
+          cat "$FF_OUTPUT" >> "$GITHUB_OUTPUT"

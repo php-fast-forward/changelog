@@ -368,9 +368,10 @@ jobs:
         env:
           FF_RESULT: ${{ needs.impact.result }}
           FF_RUNTIME: ${{ needs.impact.outputs.runtime }}
+          FF_WINDOWS: ${{ needs.impact.outputs.windows }}
         shell: bash
         run: |
-          if [[ "$FF_RESULT" != 'success' || ! "$FF_RUNTIME" =~ ^(true|false)$ ]]; then
+          if [[ "$FF_RESULT" != 'success' || ! "$FF_RUNTIME" =~ ^(true|false)$ || ! "$FF_WINDOWS" =~ ^(true|false)$ ]]; then
             echo '::error::Validation scope failed or is incomplete; this required check cannot pass.'
             exit 1
           fi
@@ -459,7 +460,7 @@ jobs:
     needs: impact
     if: ${{ always() && !cancelled() }}
     name: ${{ matrix.check }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'windows-latest' && needs.impact.outputs.windows == 'false' && 'ubuntu-latest' || matrix.os }}
     timeout-minutes: 15
 
     strategy:
@@ -510,10 +511,21 @@ jobs:
     steps:
       - *require-validation-scope
       - *explain-editorial-scope
-      - *checkout-runtime
+
+      - name: Explain The Windows Validation Scope
+        if: needs.impact.outputs.runtime == 'true' && matrix.os == 'windows-latest' && needs.impact.outputs.windows == 'false'
+        shell: bash
+        run: echo 'Only proven Linux automation inputs changed. No Windows tests ran in this context; Linux validation remains required.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check Out Repository
+        if: &validate-platform needs.impact.outputs.runtime == 'true' && (matrix.os != 'windows-latest' || needs.impact.outputs.windows == 'true')
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.version-head || github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Set Up PHP
-        if: needs.impact.outputs.runtime == 'true'
+        if: *validate-platform
         uses: shivammathur/setup-php@2.41.0
         with:
           php-version: ${{ matrix.php }}
@@ -521,18 +533,18 @@ jobs:
           tools: composer:v2
 
       - name: Isolate Composer State
-        if: needs.impact.outputs.runtime == 'true'
+        if: *validate-platform
         shell: bash
         run: |
           echo "COMPOSER_HOME=$RUNNER_TEMP/composer-home" >> "$GITHUB_ENV"
           echo "COMPOSER_CACHE_DIR=$RUNNER_TEMP/composer-cache" >> "$GITHUB_ENV"
 
       - name: Validate Composer Metadata
-        if: needs.impact.outputs.runtime == 'true'
+        if: *validate-platform
         run: composer validate --strict
 
       - name: Install Development Dependencies
-        if: needs.impact.outputs.runtime == 'true'
+        if: *validate-platform
         run: >-
           composer install
           --no-interaction
@@ -548,19 +560,21 @@ jobs:
           XDEBUG_MODE: coverage
 
       - name: Test Unit Contracts On This Platform
-        if: needs.impact.outputs.runtime == 'true' && (matrix.os != 'ubuntu-latest' || matrix.php != '8.5')
+        if: >-
+          needs.impact.outputs.runtime == 'true' && (matrix.os != 'windows-latest' || needs.impact.outputs.windows == 'true') &&
+          (matrix.os != 'ubuntu-latest' || matrix.php != '8.5')
         run: vendor/bin/phpunit --testsuite unit --no-coverage
 
       - name: Smoke Test The CLI
-        if: needs.impact.outputs.runtime == 'true'
+        if: *validate-platform
         run: php bin/changelog list --raw
 
       - name: Prepare Integration Diagnostics Directory
-        if: needs.impact.outputs.runtime == 'true'
+        if: *validate-platform
         run: php -r "is_dir('.build') || mkdir('.build', 0777, true);"
 
       - name: Test Integration Contracts In Disposable Git Repositories
-        if: needs.impact.outputs.runtime == 'true'
+        if: *validate-platform
         run: >-
           vendor/bin/phpunit
           --testsuite integration
@@ -573,7 +587,7 @@ jobs:
           FF_INTEGRATION_PROGRESS_LOG: .build/integration-progress.log
 
       - name: Preserve Windows Integration Diagnostics
-        if: always() && needs.impact.outputs.runtime == 'true' && matrix.os == 'windows-latest'
+        if: always() && needs.impact.outputs.runtime == 'true' && needs.impact.outputs.windows == 'true' && matrix.os == 'windows-latest'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: windows-integration-${{ matrix.shard }}-${{ inputs.version-pr || 0 }}
@@ -657,6 +671,7 @@ jobs:
         env:
           IMPACT: ${{ needs.impact.result }}
           RUNTIME_SCOPE: ${{ needs.impact.outputs.runtime }}
+          WINDOWS_SCOPE: ${{ needs.impact.outputs.windows }}
           PREPARE: ${{ inputs.prepare-version || false }}
           PROOF: ${{ needs.version-proof.result }}
           VERIFIED: ${{ needs.version-proof.outputs.verified }}
@@ -706,6 +721,7 @@ jobs:
           fi
           if test "$qualify" = true; then
             test "$RUNTIME_SCOPE" = true
+            test "$WINDOWS_SCOPE" = true
             test "$CANDIDATE" = success
             [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$RUN_ID" =~ ^[1-9][0-9]*$ ]]
             test "$RUNTIME" = success

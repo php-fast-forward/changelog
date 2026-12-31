@@ -22,9 +22,11 @@ failure output, policy and bounded Markdown previews.
 
 Repository validation uses the complete immutable PR diff, including deleted paths
 and file modes. On ordinary changelog-only PRs, required checks explain why they
-skip runtime tests. Source, automation, shipped resources, tooling, unknown paths
-or an unavailable comparison trigger the full package checks. Guide changes build
-documentation. Source and tool changes build the API as well. Pushes to `main`
+skip runtime tests. Known Linux automation and dedicated workflow fixtures retain
+Linux checks while their Windows contexts explicitly explain that no Windows tests
+ran. Source, shipped resources, dependencies, packaging, shared fixtures, CI/release
+gates, unknown paths or an unavailable comparison trigger full Windows validation.
+Guide changes build documentation. Source and tool changes build the API as well. Pushes to `main`
 and manual runs always validate fully, as do PRs from this repository's
 `changelog/version` branch. The contribution workflow still validates
 exact consolidation and fragment ownership.
@@ -39,8 +41,14 @@ dispatch and rejection of expired artifacts or missing qualification evidence.
 
 The Node impact fixture exercises the real classifier and a disposable Git history:
 release deletions, guide assets, source mixed with history, renames, symlinks,
-executable modes, unknown inputs and incomplete comparisons. Matrix contexts fail
-if their upstream classification failed or omitted its decision. Trigger-level path
+executable modes, unknown inputs and incomplete comparisons. Cumulative mixed PRs
+cannot hide platform-sensitive changes behind a later Linux-only commit. Legacy
+protected classifiers default the new Windows decision to full validation.
+`WindowsScopeTest` evaluates the actual runner and expensive-step expressions:
+named Windows contexts allocate Ubuntu for an explained no-op, and Windows only
+when validation is required. `ValidationScopeTest` rejects missing or malformed
+Windows outputs. Matrix contexts fail if their upstream classification failed or
+omitted its decision. Trigger-level path
 filters never hide a required context. Coverage uploads run only when coverage did.
 The full harness also supplies the actual workflow loader to an adversarial fixture:
 a forged PR helper never executes, first adoption runs all gates, unsupported

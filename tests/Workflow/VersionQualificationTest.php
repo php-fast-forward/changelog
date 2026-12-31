@@ -360,7 +360,7 @@ final class VersionQualificationTest extends WorkflowGuardTestCase
             'FF_BASE_SHA' => $base,
             'GITHUB_STEP_SUMMARY' => $directory . '/summary',
         ], 0);
-        self::assertSame("runtime=true\ndocumentation=true", trim($output));
+        self::assertSame("runtime=true\ndocumentation=true\nwindows=true", trim($output));
     }
 
     /** Evaluates the required check name, candidate guards and parity selectors across event contexts. */
@@ -461,7 +461,7 @@ final class VersionQualificationTest extends WorkflowGuardTestCase
         $run = $qualification['run'];
         $source = [
             'IMPACT' => 'success', 'PACKAGING' => 'success', 'COMPONENTS' => 'success',
-            'TESTS' => 'success', 'WINDOWS' => 'success', 'RUNTIME_SCOPE' => 'true',
+            'TESTS' => 'success', 'WINDOWS' => 'success', 'RUNTIME_SCOPE' => 'true', 'WINDOWS_SCOPE' => 'true',
             'MANAGED_DISPATCH' => 'false', 'VERSION_PR' => '0', 'PREPARE' => 'false',
             'PROOF' => 'skipped', 'VERIFIED' => '', 'BUILD' => 'skipped', 'PLAN' => '', 'BUILT' => '',
             'CANDIDATE' => 'skipped', 'RUNTIME' => 'skipped', 'ARTIFACT_ID' => '', 'RUN_ID' => '',
@@ -499,6 +499,9 @@ final class VersionQualificationTest extends WorkflowGuardTestCase
         foreach (['BUILD' => $main, 'PROOF' => $managed] as $required => $context) {
             self::guard($run, $directory, $context, 0);
             self::guard($run, $directory, [...$context, 'RUNTIME_SCOPE' => 'false'], 1);
+            foreach (['false', '', 'unknown'] as $windows) {
+                self::guard($run, $directory, [...$context, 'WINDOWS_SCOPE' => $windows], 1);
+            }
             foreach ([$required, 'CANDIDATE', 'RUNTIME'] as $gate) {
                 foreach (['failure', 'cancelled', 'skipped', ''] as $result) {
                     self::guard($run, $directory, [...$context, $gate => $result], 1);
