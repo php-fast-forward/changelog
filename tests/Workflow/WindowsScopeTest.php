@@ -40,7 +40,7 @@ final class WindowsScopeTest extends WorkflowGuardTestCase
                         ['value' => 'windows-latest' === $platform && 'false' === $required ? 'ubuntu-latest' : $platform],
                         $runner['outputs'],
                     );
-                    foreach (['Check Out Pull Request Source', 'Set Up PHP', 'Isolate Composer State',
+                    foreach (['Check Out Repository', 'Verify Platform Source', 'Set Up PHP', 'Isolate Composer State',
                         'Validate Composer Metadata', 'Install Development Dependencies', 'Smoke Test The CLI',
                         'Prepare Integration Diagnostics Directory', 'Test Integration Contracts In Disposable Git Repositories'] as $name) {
                         $step = self::step($job, $name);
@@ -63,40 +63,64 @@ final class WindowsScopeTest extends WorkflowGuardTestCase
         self::assertStringContainsString('success', $workflow['jobs']['windows']['steps'][0]['run']);
     }
 
-    /** Executes only the event-bound revision; managed dispatch still proves that it equals the approved head. */
+    /** Only a verified PR merge can change the event checkout before platform tests run. */
     public function testPlatformCheckoutUsesOnlyTheEventSource(): void
     {
         $job = self::workflow('repository-ci')['jobs']['tests'];
+        $checkout = self::step($job, 'Check Out Repository');
+        $verify = self::step($job, 'Verify Platform Source');
+        self::assertSame('${{ github.sha }}', $checkout['with']['ref']);
+        self::assertFalse($checkout['with']['persist-credentials']);
+        self::assertSame('${{ github.event.pull_request.head.sha }}', $verify['env']['FF_PR_HEAD']);
+        self::assertSame('none', $verify['env']['GIT_ALLOW_PROTOCOL']);
+        self::assertSame(
+            [$checkout, $verify, self::step($job, 'Set Up PHP')],
+            array_slice($job['steps'], array_search($checkout, $job['steps'], true), 3),
+        );
+
         $directory = $this->workspace();
-        $head = str_repeat('a', 40);
-        $selected = str_repeat('b', 40);
-        $conditions = str_replace('github|inputs|needs|steps', 'github|inputs|needs|steps|matrix', self::CONDITION);
-        foreach (['pull_request', 'push', 'workflow_dispatch'] as $event) {
-            foreach (['true', 'false'] as $required) {
-                $context = ['github' => ['event_name' => $event, 'sha' => $selected,
-                    'event' => ['pull_request' => ['head' => ['sha' => $head]]]],
-                    'inputs' => ['version-head' => str_repeat('c', 40)],
-                    'needs' => ['impact' => ['outputs' => ['runtime' => 'true', 'windows' => $required]]],
-                    'matrix' => ['os' => 'windows-latest']];
-                $active = 0;
-                foreach (['Check Out Pull Request Source' => $head, 'Check Out Repository' => $selected] as $name => $expected) {
-                    $checkout = self::step($job, $name);
-                    $result = self::script(self::TYPED_INPUT, $directory, [
-                        'FF_TYPED_CONTEXT' => json_encode($context, JSON_THROW_ON_ERROR),
-                        'FF_TYPED_EXPRESSION' => trim(substr($checkout['with']['ref'], 3, -2)),
-                    ], [], 0);
-                    self::assertSame(['value' => $expected], $result['outputs']);
-                    $result = self::script($conditions, $directory, [
-                        'FF_FEEDBACK_CONTEXT' => json_encode($context, JSON_THROW_ON_ERROR),
-                        'FF_FEEDBACK_CONDITION' => $checkout['if'],
-                    ], [], 0);
-                    $eligible = 'true' === $required && (('pull_request' === $event) === ('Check Out Pull Request Source' === $name));
-                    self::assertSame(['eligible' => $eligible], $result['outputs']);
-                    $active += (int) $result['outputs']['eligible'];
-                    self::assertFalse($checkout['with']['persist-credentials']);
-                }
-                self::assertSame('true' === $required ? 1 : 0, $active);
+        $local = ['GIT_CONFIG_GLOBAL' => '/dev/null', 'GIT_CONFIG_NOSYSTEM' => '1', 'GIT_ALLOW_PROTOCOL' => 'file'];
+        $snapshot = self::guard(<<<'BASH'
+            set -euo pipefail
+            git init -q -b main source
+            cd source
+            git config user.name Fixture
+            git config user.email fixture@example.org
+            git commit --allow-empty -qm shared
+            git checkout -qb feature
+            git commit --allow-empty -qm contribution
+            git checkout -q main
+            touch main-only
+            git add main-only
+            git commit -qm base
+            git merge -q --no-ff -m event feature
+            git rev-parse HEAD HEAD^1 HEAD^2 > "$GITHUB_OUTPUT"
+            BASH, $directory, $local, 0);
+        [$merge, $base, $head] = explode("\n", trim($snapshot));
+
+        foreach (['pull_request' => 2, 'push' => 1, 'workflow_dispatch' => 1] as $event => $depth) {
+            $result = self::script(self::TYPED_INPUT, $directory, [
+                'FF_TYPED_CONTEXT' => json_encode(['github' => ['event_name' => $event]], JSON_THROW_ON_ERROR),
+                'FF_TYPED_EXPRESSION' => trim(substr($checkout['with']['fetch-depth'], 3, -2)),
+            ], [], 0);
+            self::assertSame(['value' => $depth], $result['outputs']);
+            self::guard(<<<'BASH'
+                set -euo pipefail
+                git clone -q --no-local --depth="$DEPTH" source "$EVENT"
+                git -C "$EVENT" checkout -q --detach
+                BASH, $directory, $local + ['DEPTH' => (string) $depth, 'EVENT' => $event], 0);
+            $project = $directory . '/' . $event;
+            $env = $verify['env'] + $local + ['GITHUB_SHA' => $merge, 'GITHUB_EVENT_NAME' => $event];
+            if ('pull_request' === $event) {
+                self::guard($verify['run'], $project, ['FF_PR_HEAD' => $base] + $env, 1);
+                self::guard($verify['run'], $project, ['FF_PR_HEAD' => $head, 'GITHUB_SHA' => $base] + $env, 1);
             }
+            self::guard($verify['run'], $project, ['FF_PR_HEAD' => $head] + $env, 0);
+            self::assertSame(
+                'pull_request' === $event ? $head : $merge,
+                trim(file_get_contents($project . '/.git/HEAD')),
+            );
+            self::assertSame('pull_request' !== $event, is_file($project . '/main-only'));
         }
     }
 }

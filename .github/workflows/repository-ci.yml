@@ -517,26 +517,32 @@ jobs:
         shell: bash
         run: echo 'Only proven Linux automation inputs changed. No Windows tests ran in this context; Linux validation remains required.' >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Check Out Pull Request Source
-        if: >-
-          needs.impact.outputs.runtime == 'true' && (matrix.os != 'windows-latest' || needs.impact.outputs.windows == 'true') &&
-          github.event_name == 'pull_request'
-        uses: actions/checkout@v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-
       - name: Check Out Repository
-        if: >-
-          needs.impact.outputs.runtime == 'true' && (matrix.os != 'windows-latest' || needs.impact.outputs.windows == 'true') &&
-          github.event_name != 'pull_request'
+        if: &validate-platform needs.impact.outputs.runtime == 'true' && (matrix.os != 'windows-latest' || needs.impact.outputs.windows == 'true')
         uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
 
+      - name: Verify Platform Source
+        if: *validate-platform
+        shell: bash
+        env:
+          FF_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          GIT_ALLOW_PROTOCOL: none
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            # Test the actual PR head only when it is the event merge's second parent.
+            parent=$(git rev-parse --verify 'HEAD^2')
+            test "$parent" = "$FF_PR_HEAD"
+            git checkout --detach 'HEAD^2' --
+          fi
+
       - name: Set Up PHP
-        if: &validate-platform needs.impact.outputs.runtime == 'true' && (matrix.os != 'windows-latest' || needs.impact.outputs.windows == 'true')
+        if: *validate-platform
         uses: shivammathur/setup-php@2.41.0
         with:
           php-version: ${{ matrix.php }}
