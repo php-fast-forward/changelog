@@ -521,7 +521,7 @@ jobs:
         if: &validate-platform needs.impact.outputs.runtime == 'true' && (matrix.os != 'windows-latest' || needs.impact.outputs.windows == 'true')
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.version-head || github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - name: Set Up PHP

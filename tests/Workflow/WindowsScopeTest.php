@@ -62,4 +62,24 @@ final class WindowsScopeTest extends WorkflowGuardTestCase
         self::assertSame('tests', $workflow['jobs']['windows']['needs']);
         self::assertStringContainsString('success', $workflow['jobs']['windows']['steps'][0]['run']);
     }
+
+    /** Executes only the event-bound revision; managed dispatch still proves that it equals the approved head. */
+    public function testPlatformCheckoutUsesOnlyTheEventSource(): void
+    {
+        $checkout = self::step(self::workflow('repository-ci')['jobs']['tests'], 'Check Out Repository');
+        $directory = $this->workspace();
+        $head = str_repeat('a', 40);
+        $selected = str_repeat('b', 40);
+        foreach (['pull_request' => $head, 'push' => $selected, 'workflow_dispatch' => $selected] as $event => $expected) {
+            $context = ['github' => ['event_name' => $event, 'sha' => $selected,
+                'event' => ['pull_request' => ['head' => ['sha' => $head]]]],
+                'inputs' => ['version-head' => str_repeat('c', 40)]];
+            $result = self::script(self::TYPED_INPUT, $directory, [
+                'FF_TYPED_CONTEXT' => json_encode($context, JSON_THROW_ON_ERROR),
+                'FF_TYPED_EXPRESSION' => trim(substr($checkout['with']['ref'], 3, -2)),
+            ], [], 0);
+            self::assertSame(['value' => $expected], $result['outputs']);
+        }
+        self::assertFalse($checkout['with']['persist-credentials']);
+    }
 }

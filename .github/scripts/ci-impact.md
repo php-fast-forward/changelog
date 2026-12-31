@@ -55,6 +55,11 @@ the entire matrix to succeed. Linux source quality and 100% source-line coverage
 remain unchanged. Full release qualification additionally requires `windows=true`
 and exact compiled artifact parity.
 
+Platform tests check out the PR event's exact head or, for other events, the
+selected event commit. A managed manual dispatch must separately prove that this
+commit equals its approved version head; the input cannot select arbitrary code
+for the tests job before that proof completes.
+
 If the helper itself fails or omits an output, dependent jobs fail their first
 step. A protected classifier predating the Windows decision receives
 `windows=true`; adopting this policy therefore validates Windows fully once
