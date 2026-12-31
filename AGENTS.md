@@ -126,8 +126,10 @@ used across Fast Forward PHP packages.
   concrete tags as version evidence. Configuring or moving channels is a separate
   operation with its own reviewed workflow and publication authority.
 - Before a version merge, verify that **Compiled CLI Matches Qualified Source**
-  succeeded on the final PR head and that **Require Exact Final Head Parity**
-  ran. A successful `qualify-version` job on `main` precedes the binary refresh.
+  and its **Require Exact Final Head Parity** step passed on the current PR head.
+  The signed commit must record `dist/changelog` with Git mode `100755` and the
+  exact bytes [qualified on the current main commit](docs/phar.md). If the base
+  changes or the build evidence is missing, restart preparation on `main`.
 - `repository-release-channels.yml` handles eligible published or edited stable
   releases when enabled. Changes to credentials, environments and rulesets
   require separate approval. Never simulate a live event or move a ref to test

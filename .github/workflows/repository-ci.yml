@@ -3,7 +3,7 @@ name: 'Repository: Tests'
 on:
   pull_request:
   workflow_dispatch:
-    inputs: &version-inputs
+    inputs:
       version-pr:
         type: number
         default: 0
@@ -13,19 +13,34 @@ on:
       version-base:
         type: string
         default: ''
+      version-artifact:
+        type: string
+        default: ''
   workflow_call:
-    inputs: *version-inputs
+    inputs:
+      prepare-version:
+        type: boolean
+        default: false
     outputs:
       artifact:
         description: Fully qualified canonical executable artifact ID.
         value: ${{ jobs.compiled.outputs.artifact }}
+      pull-request:
+        description: Existing managed PR observed before qualification, if any.
+        value: ${{ jobs.phar-build.outputs.pull-request }}
+      head-sha:
+        description: Exact head of the existing managed PR.
+        value: ${{ jobs.phar-build.outputs.head-sha }}
+      maintenance:
+        description: Whether the transaction preserves the committed executable.
+        value: ${{ jobs.phar-build.outputs.maintenance }}
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: tests-${{ github.workflow }}-${{ github.ref }}-${{ inputs.version-pr > 0 && format('version-{0}', github.run_id) || 'source' }}
+  group: tests-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -46,27 +61,29 @@ jobs:
       verified: ${{ steps.proof.outputs.verified }}
     steps:
       - name: Verify the current repository PR snapshot before loading source
-        env:
+        env: &snapshot
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           FF_PR: ${{ inputs.version-pr || github.event.pull_request.number }}
+          FF_ARTIFACT: ${{ inputs.version-artifact || '' }}
           FF_EVENT: ${{ github.event_name }}
           FF_RUN_HEAD: ${{ github.sha }}
           FF_REF: ${{ github.ref }}
           FF_BASE: ${{ inputs.version-base || github.event.pull_request.base.sha }}
           FF_HEAD: ${{ inputs.version-head || github.event.pull_request.head.sha }}
-        run: |
+        run: &verify-snapshot |
           set -euo pipefail
           [[ "$FF_PR" =~ ^[1-9][0-9]*$ && "$FF_BASE" =~ ^[0-9a-f]{40}$ && "$FF_HEAD" =~ ^[0-9a-f]{40}$ ]]
           if test "$FF_EVENT" = workflow_dispatch; then
-            if test "$FF_REF" = refs/heads/changelog/version; then
-              test "$FF_RUN_HEAD" = "$FF_HEAD"
-            else
-              test "$FF_REF" = refs/heads/main
-              test "$FF_RUN_HEAD" = "$FF_BASE"
-            fi
+            test "$FF_REF" = refs/heads/changelog/version
+            test "$FF_RUN_HEAD" = "$FF_HEAD"
+            [[ "$FF_ARTIFACT" =~ ^[1-9][0-9]*$ ]]
           fi
-          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$FF_BASE"
+          current=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
+          if test "$current" != "$FF_BASE"; then
+            echo "::error::PR #$FF_PR expected main at $FF_BASE but main is now $current. Wait for the version PR update."
+            exit 1
+          fi
           gh api "repos/$GH_REPO/pulls/$FF_PR" | jq -e --arg base "$FF_BASE" --arg head "$FF_HEAD" --arg repo "$GH_REPO" \
             '.state == "open" and .base.ref == "main" and .base.sha == $base and .head.sha == $head and .head.ref == "changelog/version" and .head.repo.full_name == $repo'
       - uses: actions/checkout@v7.0.1
@@ -106,16 +123,25 @@ jobs:
           echo verified=true >> "$GITHUB_OUTPUT"
 
   phar-build:
-    needs: [impact, version-proof]
-    if: needs.version-proof.outputs.verified == 'true'
+    needs: [impact, component-compatibility, tests, windows]
+    if: inputs.prepare-version && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
+      status: ${{ steps.plan.outputs.status }}
+      maintenance: ${{ steps.plan.outputs.maintenance }}
+      pull-request: ${{ steps.plan.outputs.pull-request }}
+      head-sha: ${{ steps.plan.outputs.pull-request && steps.plan.outputs.head-sha || '' }}
       artifact: ${{ steps.candidate.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.version-head || github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: shivammathur/setup-php@2.41.0
         with:
@@ -123,13 +149,36 @@ jobs:
           extensions: curl, iconv, mbstring, phar, zlib
           tools: composer:v2, box:4.7.1
           coverage: none
-      - name: Build once from a Git-free production runtime
-        env:
+      - run: composer install --no-plugins --no-scripts --prefer-dist --no-interaction --no-progress
+        env: &build-composer
           COMPOSER_ROOT_VERSION: dev-main
           COMPOSER_HOME: ${{ runner.temp }}/changelog-phar-composer-home
           COMPOSER_CACHE_DIR: ${{ runner.temp }}/changelog-phar-composer-cache
+      - name: Preview the version on current main
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FF_CHANGELOG_TOKEN: ${{ github.token }}
+          FF_REPOSITORY: ${{ github.repository }}
+          FF_BASE: ${{ github.sha }}
+          FF_ACTOR: ${{ vars.CHANGELOG_AUTOMATION_ACTOR || 'github-actions[bot]' }}
         run: |
-          composer install --no-plugins --no-scripts --prefer-dist --no-interaction --no-progress
+          set -euo pipefail
+          current=$(gh api "repos/$FF_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          [[ "$current" =~ ^[0-9a-f]{40}$ ]]
+          if test "$current" != "$FF_BASE"; then
+            echo status=stale >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          php bin/changelog github version --repository="$FF_REPOSITORY" --base-ref="$FF_BASE" \
+            --base-branch=main --managed-branch=changelog/version --source=tags \
+            --generated-files='["dist/changelog"]' --resolve-pull-requests=true \
+            --title='chore(release): fast-forward/changelog v{current_version} → v{next_version}' \
+            --automation-actor="$FF_ACTOR" --dry-run=true
+      - name: Build once from a Git-free production runtime
+        if: &build-release steps.plan.outputs.status == 'dry-run' || steps.plan.outputs.status == 'unchanged'
+        env: *build-composer
+        run: |
           php scripts/phar/prepare.php "$RUNNER_TEMP/changelog-runtime"
           composer dump-autoload --working-dir="$RUNNER_TEMP/changelog-runtime" --no-dev --no-plugins --no-scripts --classmap-authoritative
           composer check-platform-reqs --working-dir="$RUNNER_TEMP/changelog-runtime" --no-dev
@@ -138,31 +187,54 @@ jobs:
           install -m 755 "$RUNNER_TEMP/changelog-runtime/dist/changelog" "$RUNNER_TEMP/changelog"
           box verify "$RUNNER_TEMP/changelog"
       - id: candidate
+        if: *build-release
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: changelog-build-${{ inputs.version-head || github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          name: changelog-build-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/changelog
           compression-level: 0
           if-no-files-found: error
 
   candidate:
     needs: [version-proof, phar-build]
-    if: always() && !cancelled() && needs.version-proof.outputs.verified == 'true'
+    if: >-
+      always() && !cancelled() &&
+      ((needs.version-proof.result == 'success' && needs.version-proof.outputs.verified == 'true') ||
+       (needs.phar-build.result == 'success' && (needs.phar-build.outputs.status == 'dry-run' || needs.phar-build.outputs.status == 'unchanged')))
     runs-on: ubuntu-latest
     outputs:
       artifact: ${{ steps.identity.outputs.artifact }}
+      run: ${{ steps.identity.outputs.run }}
     steps:
+      - uses: actions/checkout@v7.0.1
+        if: &resolve-artifact needs.version-proof.outputs.verified == 'true'
+        with:
+          ref: ${{ inputs.version-base || github.event.pull_request.base.sha }}
+          path: runtime
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - id: resolve
+        if: *resolve-artifact
+        uses: actions/github-script@v9.0.0
+        env:
+          FF_BASE: ${{ inputs.version-base || github.event.pull_request.base.sha }}
+          FF_ARTIFACT: ${{ inputs.version-artifact || '' }}
+        with:
+          script: |
+            await require('./runtime/.github/scripts/qualified-phar.cjs')({github, context, core})
       - id: identity
         env:
-          BUILT: ${{ needs.phar-build.outputs.artifact }}
+          ARTIFACT_ID: ${{ needs.phar-build.outputs.artifact || steps.resolve.outputs.artifact }}
+          RUN_ID: ${{ needs.phar-build.outputs.artifact && github.run_id || steps.resolve.outputs.run }}
         run: |
-          candidate="$BUILT"
-          [[ "$candidate" =~ ^[0-9]+$ ]]
-          echo "artifact=$candidate" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          echo "artifact=$ARTIFACT_ID" >> "$GITHUB_OUTPUT"
+          echo "run=$RUN_ID" >> "$GITHUB_OUTPUT"
 
   phar-runtime:
     needs: candidate
-    if: always() && needs.candidate.result == 'success'
+    if: always() && !cancelled() && needs.candidate.result == 'success'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -187,7 +259,9 @@ jobs:
           coverage: none
       - run: composer install --no-plugins --no-scripts --prefer-dist --classmap-authoritative --no-interaction --no-progress
       - uses: actions/download-artifact@v8.0.2
-        with:
+        with: &qualified-artifact
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.candidate.outputs.run }}
           artifact-ids: ${{ needs.candidate.outputs.artifact }}
           merge-multiple: true
           path: ${{ runner.temp }}/phar
@@ -205,6 +279,7 @@ jobs:
 
     permissions:
       contents: read
+      actions: read
 
     strategy:
       fail-fast: false
@@ -225,7 +300,7 @@ jobs:
             exit 1
           fi
           if [[ "$FF_VERSION" != '0' && "$FF_BUILD" != 'success' ]]; then
-            echo '::error::The PHAR candidate was not built successfully.'
+            echo '::error::The required PHAR candidate is unavailable.'
             exit 1
           fi
 
@@ -255,10 +330,7 @@ jobs:
       - name: Download The Exact PHAR Candidate
         if: needs.impact.outputs.runtime == 'true' && needs.candidate.result == 'success'
         uses: actions/download-artifact@v8.0.2
-        with:
-          artifact-ids: ${{ needs.candidate.outputs.artifact }}
-          merge-multiple: true
-          path: ${{ runner.temp }}/phar
+        with: *qualified-artifact
 
       - name: Install Development Harness Dependencies
         if: needs.impact.outputs.runtime == 'true'
@@ -570,15 +642,28 @@ jobs:
   compiled:
     name: >-
       ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/changelog/version' &&
-          !inputs.version-pr && 'Manual Source Validation' || 'Compiled CLI Matches Qualified Source' }}
-    needs: [candidate, phar-runtime, packaging, component-compatibility, tests, windows]
+          !inputs.prepare-version && 'Manual Source Validation' || 'Compiled CLI Matches Qualified Source' }}
+    needs: [impact, version-proof, phar-build, candidate, phar-runtime, packaging, component-compatibility, tests, windows]
     if: always()
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     outputs:
       artifact: ${{ needs.candidate.outputs.artifact }}
     steps:
       - name: Require Successful Source And Artifact Qualification
         env:
+          IMPACT: ${{ needs.impact.result }}
+          RUNTIME_SCOPE: ${{ needs.impact.outputs.runtime }}
+          PREPARE: ${{ inputs.prepare-version || false }}
+          PROOF: ${{ needs.version-proof.result }}
+          VERIFIED: ${{ needs.version-proof.outputs.verified }}
+          BUILD: ${{ needs.phar-build.result }}
+          PLAN: ${{ needs.phar-build.outputs.status }}
+          BUILT: ${{ needs.phar-build.outputs.artifact }}
+          RUN_ID: ${{ needs.candidate.outputs.run }}
           CANDIDATE: ${{ needs.candidate.result }}
           ARTIFACT_ID: ${{ needs.candidate.outputs.artifact }}
           RUNTIME: ${{ needs.phar-runtime.result }}
@@ -594,32 +679,66 @@ jobs:
             echo 'Managed-branch dispatch requires an explicit PR, head and base qualification.' >&2
             exit 1
           fi
+          test "$IMPACT" = success
           test "$PACKAGING" = success
           test "$COMPONENTS" = success
           test "$TESTS" = success
           test "$WINDOWS" = success
+          qualify=false
           if test "$VERSION_PR" != 0; then
+            test "$PROOF" = success
+            test "$VERIFIED" = true
+            test "$BUILD" = skipped
+            qualify=true
+          elif test "$PREPARE" = true; then
+            test "$PROOF" = skipped
+            test "$BUILD" = success
+            case "$PLAN" in
+              none|stale) test -z "$BUILT" ;;
+              dry-run|unchanged)
+                test "$BUILT" = "$ARTIFACT_ID"
+                qualify=true ;;
+              *) exit 1 ;;
+            esac
+          else
+            test "$PROOF" = skipped
+            test "$BUILD" = skipped
+          fi
+          if test "$qualify" = true; then
+            test "$RUNTIME_SCOPE" = true
             test "$CANDIDATE" = success
-            [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+            [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$RUN_ID" =~ ^[1-9][0-9]*$ ]]
             test "$RUNTIME" = success
           else
+            test -z "$ARTIFACT_ID"
             test "$CANDIDATE" = skipped
             test "$RUNTIME" = skipped
           fi
-      - if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/changelog/version' && inputs.version-pr > 0) || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'changelog/version' && github.event.pull_request.head.repo.full_name == github.repository)
+      - if: &final-head needs.version-proof.result == 'success'
         uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.version-head || github.event.pull_request.head.sha }}
           persist-credentials: false
-      - if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/changelog/version' && inputs.version-pr > 0) || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'changelog/version' && github.event.pull_request.head.repo.full_name == github.repository)
+      - if: *final-head
         uses: actions/download-artifact@v8.0.2
-        with:
-          artifact-ids: ${{ needs.candidate.outputs.artifact }}
-          merge-multiple: true
-          path: ${{ runner.temp }}/phar
+        with: *qualified-artifact
       - name: Require Exact Final Head Parity
-        if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/changelog/version' && inputs.version-pr > 0) || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'changelog/version' && github.event.pull_request.head.repo.full_name == github.repository)
-        run: cmp "$RUNNER_TEMP/phar/changelog" dist/changelog
+        if: *final-head
+        env:
+          FF_HEAD: ${{ inputs.version-head || github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$FF_HEAD"
+          test "$(git ls-tree HEAD -- dist/changelog | cut -d' ' -f1)" = 100755
+          test ! -L dist
+          test -f dist/changelog
+          test ! -L dist/changelog
+          test -x dist/changelog
+          cmp "$RUNNER_TEMP/phar/changelog" dist/changelog
+      - name: Confirm the version PR and main are still current
+        if: *final-head
+        env: *snapshot
+        run: *verify-snapshot
       - name: Reject Cancelled Qualification
         if: cancelled()
         run: exit 1

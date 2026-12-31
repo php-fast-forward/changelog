@@ -32,6 +32,7 @@ jobs:
         id: scope
         env:
           FF_EVENT: ${{ github.event_name }}
+          FF_MANAGED: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'changelog/version' && github.event.pull_request.head.repo.full_name == github.repository }}
           FF_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           FF_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           FF_CLASSIFIER_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
@@ -42,6 +43,12 @@ jobs:
                 ( "$FF_EVENT" == 'pull_request' && "$FF_CLASSIFIER_SHA" != "$FF_BASE_SHA" ) ]]; then
             echo '::error::The classifier must come from the immutable trusted revision.'
             exit 1
+          fi
+
+          if [[ "$FF_MANAGED" == true ]]; then
+            printf 'runtime=true\ndocumentation=true\n' >> "$GITHUB_OUTPUT"
+            echo 'Validate the complete version PR even when the executable is unchanged.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
 
           FF_ENTRY="$(git --no-replace-objects --literal-pathspecs ls-tree \
