@@ -73,10 +73,12 @@ final readonly class ChangelogServiceProvider implements ServiceProviderInterfac
      */
     public function getFactories(): array
     {
+        $wait = function_exists('sleep') ? sleep(...) : null;
+
         return [
             ...self::configurationFactories(),
-            ...self::automationFactories(),
-            ...self::releaseFactories(),
+            ...self::automationFactories($wait),
+            ...self::releaseFactories($wait),
             ...self::historyFactories(),
             ...self::fragmentFactories(),
             ...self::consoleFactories(),
@@ -132,9 +134,11 @@ final readonly class ChangelogServiceProvider implements ServiceProviderInterfac
     /**
      * Declares contribution, Dependabot and managed version-PR orchestration.
      *
+     * @param null|Closure(int):mixed $wait Delay in seconds between reads of a lagging version PR head, when available.
+     *
      * @return array<string, callable> Lazy factories for this service group.
      */
-    private static function automationFactories(): array
+    private static function automationFactories(?Closure $wait): array
     {
         return [
             Automation\PullRequest\PullRequestStatusServiceInterface::class => new AliasFactory(
@@ -159,6 +163,24 @@ final readonly class ChangelogServiceProvider implements ServiceProviderInterfac
             Automation\VersionPullRequest\VersionPullRequestServiceInterface::class => new AliasFactory(
                 Automation\VersionPullRequest\VersionPullRequestService::class,
             ),
+            // Supply the delay explicitly because autowiring preserves optional defaults.
+            Automation\VersionPullRequest\VersionPullRequestService::class => new InvokableFactory(
+                Automation\VersionPullRequest\VersionPullRequestService::class,
+                GitHubClientInterface::class,
+                Git\GitRepositoryInterface::class,
+                Release\ReleasePlannerInterface::class,
+                Release\ReceiptCodecInterface::class,
+                Filesystem\PackagePathResolverInterface::class,
+                Automation\Policy\PullRequestPolicyInterface::class,
+                Automation\VersionPullRequest\Factory\VersionPullRequestInputFactoryInterface::class,
+                Validator\ReleaseInputEvidenceValidatorInterface::class,
+                History\HistoryCodecInterface::class,
+                Template\TemplateResolverInterface::class,
+                History\Factory\HistoryReleaseFactoryInterface::class,
+                Release\Factory\ReleasePlanFactoryInterface::class,
+                Release\GeneratedFileEvidence::class,
+                $wait,
+            ),
             Automation\Dependabot\DependabotFragmentServiceInterface::class => new AliasFactory(
                 Automation\Dependabot\DependabotFragmentService::class,
             ),
@@ -174,9 +196,11 @@ final readonly class ChangelogServiceProvider implements ServiceProviderInterfac
     /**
      * Declares release transactions, evidence validation and approved publication.
      *
+     * @param null|Closure(int):mixed $wait Delay in seconds between missing publication confirmations, when available.
+     *
      * @return array<string, callable> Lazy factories for this service group.
      */
-    private static function releaseFactories(): array
+    private static function releaseFactories(?Closure $wait): array
     {
         return [
             Release\Reference\PullRequestReferenceResolverInterface::class => new AliasFactory(
@@ -238,7 +262,7 @@ final readonly class ChangelogServiceProvider implements ServiceProviderInterfac
                 Validator\PublicationEvidenceValidatorInterface::class,
                 GitHubClientInterface::class,
                 Automation\Policy\PullRequestPolicyInterface::class,
-                sleep(...),
+                $wait,
             ),
             Validator\ReleaseDateValidatorInterface::class => new AliasFactory(
                 Validator\ReleaseDateValidator::class,

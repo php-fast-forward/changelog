@@ -11,7 +11,7 @@ abstract class WorkflowGuardTestCase extends WorkflowTestCase
 {
     protected const string CONDITION = <<<'JS_WRAP'
     const snapshot = JSON.parse(process.env.FF_FEEDBACK_CONTEXT);
-    const condition = process.env.FF_FEEDBACK_CONDITION.replace(
+    const condition = process.env.FF_FEEDBACK_CONDITION.replace(/\balways\(\)/g, 'true').replace(
       /\bcancelled\(\)/g, snapshot.cancelled ? 'true' : 'false',
     ).replace(
       /\b(?:github|inputs|needs|steps)(?:\.[A-Za-z_][A-Za-z0-9_-]*)+/g,
@@ -25,7 +25,7 @@ abstract class WorkflowGuardTestCase extends WorkflowTestCase
     protected const string TYPED_INPUT = <<<'JS_WRAP'
     const snapshot = JSON.parse(process.env.FF_TYPED_CONTEXT);
     const expression = process.env.FF_TYPED_EXPRESSION.replace(
-      /\b(?:github|inputs)(?:\.[A-Za-z_][A-Za-z0-9_-]*)+/g,
+      /\b(?:github|inputs|needs)(?:\.[A-Za-z_][A-Za-z0-9_-]*)+/g,
       path => JSON.stringify(path.split('.').reduce((value, key) => value?.[key], snapshot) ?? ''),
     );
     const format = (template, ...values) => template.replace(/\{(\d+)\}/g, (_, index) => String(values[Number(index)]));

@@ -135,9 +135,18 @@ Source-only manual runs report **Manual Source Validation**.
 
 ## Recover a failed version check
 
-1. Inspect the open PR, its head and current `main`. Check the failed job,
-   original artifact ID and producer run. If the base moved, look for the
-   newer preparation run before retrying.
+When another merge advances `main`, the trusted workflow builds and tests one
+PHAR for the new commit and updates the same version PR. Do not click
+**Update branch** or rerun the old event. A rerun keeps the old commit IDs.
+
+The initial check for a stale base waits up to 20 minutes without writing
+anything. It reports **Superseded Version Snapshot** only when the open PR
+head and `changelog/version` point to the same replacement commit. That result
+retires the old check. The new head still needs **Require Exact Final Head
+Parity** to pass.
+
+1. If the wait times out or preparation fails, inspect `repository-changelog.yml`
+   on the current `main`. Check the failed job, PR head and any artifact ID.
 2. If the producer failed or was cancelled, rerun the **entire**
    `repository-changelog.yml` workflow on the current `main` without
    Dependabot recovery inputs. Rerunning only failed jobs can leave results

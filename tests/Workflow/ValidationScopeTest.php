@@ -50,9 +50,12 @@ final class ValidationScopeTest extends WorkflowTestCase
 
         foreach (['packaging', 'component-compatibility', 'tests'] as $jobName) {
             $job = $repositoryCi['jobs'][$jobName];
-            $expectedNeeds = 'packaging' === $jobName ? ['impact', 'candidate'] : 'impact';
+            $expectedNeeds = 'packaging' === $jobName ? ['impact', 'candidate', 'version-proof'] : 'impact';
+            $condition = 'packaging' === $jobName
+                ? '${{ always() && !cancelled() && needs.version-proof.outputs.superseded != \'true\' }}'
+                : '${{ always() && !cancelled() }}';
             self::assertTrue(
-                $expectedNeeds === $job['needs'] && '${{ always() && !cancelled() }}' === $job['if']
+                $expectedNeeds === $job['needs'] && $condition === $job['if']
                     && str_contains($job['steps'][0]['run'], 'exit 1')
                     && '${{ needs.impact.result }}' === $job['steps'][0]['env']['FF_RESULT'],
                 'A failed or missing impact decision must fail each required matrix context.',
