@@ -226,7 +226,7 @@ jobs:
           result-encoding: string
           script: |
             const { checkoutPaths } = require('./.changelog-runtime/.github/scripts/pr-checkout.cjs');
-            return await checkoutPaths({ github, context });
+            return await checkoutPaths({ github, context, core });
 
       - name: Check Out Consumer Data Without Executing It
         uses: actions/checkout@v7.0.1
@@ -243,6 +243,17 @@ jobs:
           persist-credentials: false
           submodules: false
           lfs: false
+
+      - name: Prepare Offline PR Comparison
+        if: steps.scope.outputs.prepare-diff == 'true'
+        uses: actions/github-script@v9.0.0
+        env:
+          FF_BASE: ${{ steps.snapshot.outputs.base }}
+          FF_HEAD: ${{ inputs.head-sha }}
+          FF_TOKEN: ${{ steps.auth.outputs.token }}
+        with:
+          script: |
+            require('./.changelog-runtime/.github/scripts/pr-objects.cjs').prepare({ context, core });
 
       - name: Validate And Render Feedback, Including Failed Contributions
         id: operation
